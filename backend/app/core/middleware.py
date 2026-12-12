@@ -29,6 +29,11 @@ class SecurityHeadersMiddleware:
                 headers["X-Content-Type-Options"] = "nosniff"
                 headers["X-Frame-Options"] = "DENY"
                 headers["Referrer-Policy"] = "no-referrer"
+                path = scope.get("path", "")
+                if isinstance(path, str) and (
+                    path.startswith("/api/v1/auth/") or path == "/api/v1/me"
+                ):
+                    headers["Cache-Control"] = "no-store"
                 headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
                 if self.enable_hsts:
                     headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
@@ -37,4 +42,3 @@ class SecurityHeadersMiddleware:
             await send(message)
 
         await self.app(scope, receive, send_with_headers)
-

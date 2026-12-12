@@ -18,7 +18,7 @@ class UserRepository:
             .options(selectinload(User.profile))
         )
         if for_update:
-            statement = statement.with_for_update()
+            statement = statement.with_for_update().execution_options(populate_existing=True)
         return await self._session.scalar(statement)
 
     async def get_by_id(self, user_id: UUID, *, for_update: bool = False) -> User | None:
@@ -28,7 +28,7 @@ class UserRepository:
             .options(selectinload(User.profile))
         )
         if for_update:
-            statement = statement.with_for_update()
+            statement = statement.with_for_update().execution_options(populate_existing=True)
         return await self._session.scalar(statement)
 
     def add(self, user: User) -> None:

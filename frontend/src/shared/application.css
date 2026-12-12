@@ -1732,6 +1732,9 @@ html { scrollbar-gutter: stable; }
 .workspace__profile-avatar:hover { outline: 2px solid var(--line-strong); outline-offset: 3px; }
 .workspace__profile-name:focus-visible, .workspace__profile-avatar:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
 .toast-stack { position: fixed; z-index: 100; right: max(1rem, env(safe-area-inset-right)); bottom: max(1rem, env(safe-area-inset-bottom)); display: grid; gap: .5rem; width: min(360px, calc(100vw - 2rem)); pointer-events: none; }
+.email-reminder { align-items: start; }
+.email-reminder small { display: block; margin-top: .35rem; }
+.email-reminder__action { display: block; margin-top: .6rem; padding: 0; border: 0; background: none; color: var(--brand); font: inherit; font-weight: 700; cursor: pointer; }
 .toast { display: grid; grid-template-columns: 20px minmax(0, 1fr) 28px; align-items: center; gap: .6rem; padding: .75rem; border: 1px solid var(--line); border-radius: .8rem; color: var(--ink); background: var(--surface); box-shadow: var(--shadow); pointer-events: auto; animation: toast-in 160ms ease-out both; }
 .toast__icon { width: 20px; height: 20px; color: var(--brand); }
 .toast--warning .toast__icon, .toast--error .toast__icon { color: var(--danger); }

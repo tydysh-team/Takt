@@ -38,6 +38,11 @@ class PasswordUnchangedError(DomainError):
     message = "Новый пароль должен отличаться от текущего."
 
 
+class AccountActionInvalidError(DomainError):
+    code = "account_action_invalid"
+    message = "Ссылка недействительна или срок её действия истёк. Запросите новую ссылку."
+
+
 class MfaConfigurationError(DomainError):
     code = "mfa_unavailable"
     message = "Двухфакторная аутентификация временно недоступна."

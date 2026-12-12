@@ -27,6 +27,16 @@ class Settings(BaseSettings):
     s3_access_key: SecretStr | None = None
     s3_secret_key: SecretStr | None = None
     api_v1_prefix: str = "/api/v1"
+    smtp_host: str = "mailpit"
+    smtp_port: int = Field(default=1025, ge=1, le=65535)
+    smtp_username: str = ""
+    smtp_password: SecretStr = SecretStr("")
+    smtp_ssl: bool = False
+    smtp_starttls: bool = False
+    smtp_timeout_seconds: int = Field(default=10, ge=1, le=60)
+    smtp_from_address: str = "no-reply@takt.local"
+    smtp_from_name: str = "Takt"
+    frontend_public_url: AnyHttpUrl = "http://localhost:5173"  # type: ignore[assignment]
 
     cors_origins: list[AnyHttpUrl] = Field(default_factory=list)
     cors_allow_private_network: bool = True
@@ -107,6 +117,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def reject_placeholder_production_secrets(self) -> "Settings":
+        if self.smtp_ssl and self.smtp_starttls:
+            raise ValueError("SMTP_SSL and SMTP_STARTTLS cannot both be enabled")
         if self.app_env != "production":
             return self
         for secret in (
@@ -153,4 +165,3 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
-

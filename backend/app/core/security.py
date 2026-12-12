@@ -61,6 +61,7 @@ class AccessTokenClaims:
     user_id: UUID
     role: RoleCode
     token_id: UUID
+    auth_version: int
 
 
 class TokenService:
@@ -77,6 +78,7 @@ class TokenService:
         *,
         user_id: UUID,
         role: RoleCode,
+        auth_version: int = 0,
         now: datetime | None = None,
     ) -> AccessToken:
         issued_at = now or utc_now()
@@ -87,6 +89,7 @@ class TokenService:
             "role": role.value,
             "type": "access",
             "jti": str(token_id),
+            "ver": auth_version,
             "iat": issued_at,
             "exp": expires_at,
             "iss": self._issuer,
@@ -103,9 +106,7 @@ class TokenService:
                 algorithms=[self._algorithm],
                 audience=self._audience,
                 issuer=self._issuer,
-                options={
-                    "require": ["sub", "role", "type", "jti", "iat", "exp", "iss", "aud"]
-                },
+                options={"require": ["sub", "role", "type", "jti", "iat", "exp", "iss", "aud"]},
             )
             if claims.get("type") != "access":
                 raise AuthenticationRequiredError()
@@ -115,9 +116,14 @@ class TokenService:
                 raise AuthenticationRequiredError()
             role = RoleCode(raw_role)
             token_id = UUID(str(claims["jti"]))
+            auth_version = claims.get("ver", 0)
+            if not isinstance(auth_version, int) or auth_version < 0:
+                raise AuthenticationRequiredError()
         except (InvalidTokenError, KeyError, TypeError, ValueError) as exc:
             raise AuthenticationRequiredError() from exc
-        return AccessTokenClaims(user_id=user_id, role=role, token_id=token_id)
+        return AccessTokenClaims(
+            user_id=user_id, role=role, token_id=token_id, auth_version=auth_version
+        )
 
     @staticmethod
     def generate_refresh_token() -> str:
@@ -137,4 +143,3 @@ class TokenService:
     @staticmethod
     def csrf_matches(cookie_value: str, header_value: str) -> bool:
         return hmac.compare_digest(cookie_value.encode(), header_value.encode())
-

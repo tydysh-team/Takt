@@ -1,6 +1,6 @@
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response, status
 from fastapi.responses import JSONResponse
 
 from app.api.cookies import clear_auth_cookies, set_auth_cookies
@@ -35,6 +35,7 @@ from app.schemas.auth import (
 )
 from app.schemas.error import ErrorResponse
 from app.services.auth import AuthService, LoginResult
+from app.services.email import EmailService, send_safely
 from app.services.mfa import MfaChallengeResult
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -136,12 +137,17 @@ async def verify_mfa_login(
     limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
 ) -> AccessTokenResponse:
     await enforce_rate_limit(
-        request=request, scope="auth:mfa:verify", limit=settings.login_rate_limit,
-        settings=settings, limiter=limiter,
+        request=request,
+        scope="auth:mfa:verify",
+        limit=settings.login_rate_limit,
+        settings=settings,
+        limiter=limiter,
     )
     result = await service.verify_mfa_login(payload.challenge, payload.code)
     set_auth_cookies(
-        response, refresh_token=result.refresh_token, csrf_token=result.csrf_token,
+        response,
+        refresh_token=result.refresh_token,
+        csrf_token=result.csrf_token,
         settings=settings,
     )
     return _token_response(result, settings)
@@ -151,14 +157,17 @@ async def _limit_mfa_user(
     request: Request, user: User, settings: Settings, limiter: RateLimiter, scope: str
 ) -> None:
     await enforce_rate_limit(
-        request=request, scope=f"auth:mfa:{scope}:ip", limit=settings.login_rate_limit,
-        settings=settings, limiter=limiter,
+        request=request,
+        scope=f"auth:mfa:{scope}:ip",
+        limit=settings.login_rate_limit,
+        settings=settings,
+        limiter=limiter,
     )
     result = await limiter.check(
         scope=f"auth:mfa:{scope}:user",
-        subject_key=RateLimitKeyFactory(
-            settings.rate_limit_hmac_key.get_secret_value()
-        ).for_user(str(user.id)),
+        subject_key=RateLimitKeyFactory(settings.rate_limit_hmac_key.get_secret_value()).for_user(
+            str(user.id)
+        ),
         limit=settings.login_rate_limit,
         window_seconds=settings.rate_limit_window_seconds,
     )
@@ -188,7 +197,8 @@ async def start_mfa_setup(
     await _limit_mfa_user(request, user, settings, limiter, "setup")
     result = await service.mfa.start_setup(user.id, payload.current_password.get_secret_value())
     return MfaSetupResponse(
-        secret=result.secret, provisioning_uri=result.provisioning_uri,
+        secret=result.secret,
+        provisioning_uri=result.provisioning_uri,
         expires_in=result.expires_in,
     )
 
@@ -326,6 +336,7 @@ async def logout(
 async def change_password(
     payload: ChangePasswordRequest,
     request: Request,
+    background: BackgroundTasks,
     user: Annotated[User, Depends(get_current_active_user)],
     service: Annotated[AuthService, Depends(get_auth_service)],
     settings: Annotated[Settings, Depends(get_settings)],
@@ -342,16 +353,27 @@ async def change_password(
     )
     user_limit = await limiter.check(
         scope="auth:change-password:user",
-        subject_key=RateLimitKeyFactory(
-            settings.rate_limit_hmac_key.get_secret_value()
-        ).for_user(str(user.id)),
+        subject_key=RateLimitKeyFactory(settings.rate_limit_hmac_key.get_secret_value()).for_user(
+            str(user.id)
+        ),
         limit=settings.login_rate_limit,
         window_seconds=settings.rate_limit_window_seconds,
     )
     if not user_limit.allowed:
         raise RateLimitExceededError(retry_after=user_limit.retry_after)
     await service.change_password(user.id, payload)
+    if user.email_verified_at is not None:
+        background.add_task(
+            send_safely,
+            EmailService(settings),
+            user.email,
+            "Ваш пароль изменён — Takt",
+            "Пароль изменён",
+            "Ваш пароль успешно изменён. Предыдущие сессии завершены.",
+            "",
+            "",
+            "Если это были не вы, обратитесь за помощью.",
+        )
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
     clear_auth_cookies(response, settings)
     return response
-

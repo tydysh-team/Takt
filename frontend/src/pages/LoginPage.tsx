@@ -29,6 +29,7 @@ export function LoginPage() {
   const [mfaSubmitting, setMfaSubmitting] = useState(false);
   const registered = (location.state as { registered?: boolean } | null)?.registered === true;
   const passwordChanged = (location.state as { passwordChanged?: boolean } | null)?.passwordChanged === true;
+  const returnToVerification = (location.state as { from?: string } | null)?.from === "/verify-email";
   const {
     register,
     handleSubmit,
@@ -44,7 +45,7 @@ export function LoginPage() {
       if ("mfa_required" in user) {
         setChallenge(user.challenge);
       } else {
-        destination = user.role === "ADMIN" ? "/profile" : "/dashboard";
+        destination = returnToVerification ? "/verify-email" : user.role === "ADMIN" ? "/profile" : "/dashboard";
       }
     } catch (error) {
       setServerError(readableError(error));
@@ -66,7 +67,7 @@ export function LoginPage() {
       const user = await verifyMfaLogin({ challenge, code: mfaCode.trim() });
       setChallenge(null);
       setMfaCode("");
-      await navigate(user.role === "ADMIN" ? "/profile" : "/dashboard", { replace: true });
+      await navigate(returnToVerification ? "/verify-email" : user.role === "ADMIN" ? "/profile" : "/dashboard", { replace: true });
     } catch (error) {
       if (error instanceof ApiError && error.code === "mfa_challenge_invalid") {
         setChallenge(null);
@@ -118,6 +119,7 @@ export function LoginPage() {
             {...register("password")}
           />
           <Button type="submit" loading={isSubmitting}>Войти</Button>
+          <Link to="/forgot-password">Забыли пароль?</Link>
         </form>}
         <p className="auth-card__switch">Нет аккаунта? <Link to="/register">Зарегистрироваться</Link></p>
       </div>

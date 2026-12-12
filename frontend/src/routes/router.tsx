@@ -5,6 +5,7 @@ import { DashboardPage } from "../pages/DashboardPage";
 import { HomePage } from "../pages/HomePage";
 import { HomeworkPage } from "../pages/HomeworkPage";
 import { LoginPage } from "../pages/LoginPage";
+import { ForgotPasswordPage, ResetPasswordPage, VerifyEmailPage } from "../pages/AccountActionPages";
 import { NotFoundPage } from "../pages/NotFoundPage";
 import { SchedulePage } from "../pages/SchedulePage";
 import { ProfilePage } from "../pages/ProfilePage";
@@ -22,6 +23,9 @@ export const router = createBrowserRouter([
     path: "/",
     element: <HomePage />,
   },
+  { path: "/forgot-password", element: <ForgotPasswordPage /> },
+  { path: "/reset-password", element: <ResetPasswordPage /> },
+  { path: "/verify-email", element: <VerifyEmailPage /> },
   {
     element: <SessionGate publicOnly />,
     children: [

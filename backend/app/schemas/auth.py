@@ -48,6 +48,7 @@ class RegisterRequest(BaseModel):
     def normalize_middle_name(cls, value: object) -> object:
         return value.strip() or None if isinstance(value, str) else value
 
+
 class RegisterResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", from_attributes=True)
 
@@ -75,6 +76,25 @@ class ChangePasswordRequest(BaseModel):
     current_password: SecretStr
     new_password: SecretStr
 
+    _password_policy = field_validator("new_password", mode="before")(_validate_password)
+
+
+class EmailVerificationConfirmRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(min_length=32, max_length=128)
+    current_password: SecretStr
+
+
+class PasswordResetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: EmailStr
+    _email_normalizer = field_validator("email", mode="before")(_normalize_email)
+
+
+class PasswordResetConfirmRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(min_length=32, max_length=128)
+    new_password: SecretStr
     _password_policy = field_validator("new_password", mode="before")(_validate_password)
 
 
@@ -133,8 +153,8 @@ class CurrentUserResponse(BaseModel):
 
     id: UUID
     email: EmailStr
+    email_verified_at: datetime | None = None
     role: RoleCode
     first_name: str
     last_name: str
     middle_name: str | None
-

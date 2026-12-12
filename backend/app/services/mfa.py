@@ -177,7 +177,10 @@ class MfaService:
             raise MfaChallengeInvalidError()
         user = await self._locked_user(challenge.user_id)
         challenge = await self._session.scalar(
-            select(MfaChallenge).where(MfaChallenge.id == challenge.id).with_for_update()
+            select(MfaChallenge)
+            .where(MfaChallenge.id == challenge.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         now = utc_now()
         if (

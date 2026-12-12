@@ -2,9 +2,21 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Enum, String, UniqueConstraint, text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Enum,
+    Integer,
+    String,
+    UniqueConstraint,
+    event,
+    inspect,
+    text,
+    update,
+)
 from sqlalchemy.dialects.postgresql import UUID as PostgreSQLUUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 
 from app.db.base import Base
 from app.models.enums import RoleCode
@@ -43,6 +55,9 @@ class User(TimestampMixin, Base):
         DateTime(timezone=True),
         nullable=True,
     )
+    auth_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
 
     profile: Mapped["Profile | None"] = relationship(
         back_populates="user",
@@ -60,3 +75,39 @@ class User(TimestampMixin, Base):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+
+
+@event.listens_for(Session, "before_flush")
+def invalidate_changed_email(session: Session, _flush_context: object, _instances: object) -> None:
+    """An admin email edit invalidates verification and outstanding links atomically."""
+    from app.core.security import utc_now
+    from app.models.account_action_token import AccountActionToken
+    from app.models.refresh_session import RefreshSession
+
+    for candidate in session.dirty:
+        if (
+            not isinstance(candidate, User)
+            or not inspect(candidate).attrs.email.history.has_changes()
+        ):
+            continue
+        now = utc_now()
+        candidate.email = candidate.email.strip().lower()
+        candidate.email_verified_at = None
+        candidate.auth_version += 1
+        session.execute(
+            update(AccountActionToken)
+            .where(
+                AccountActionToken.user_id == candidate.id,
+                AccountActionToken.used_at.is_(None),
+                AccountActionToken.revoked_at.is_(None),
+            )
+            .values(revoked_at=now)
+        )
+        session.execute(
+            update(RefreshSession)
+            .where(
+                RefreshSession.user_id == candidate.id,
+                RefreshSession.revoked_at.is_(None),
+            )
+            .values(revoked_at=now)
+        )

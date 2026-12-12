@@ -111,7 +111,7 @@ async def get_current_user(
         raise AuthenticationRequiredError()
     claims = tokens.decode_access_token(credentials.credentials)
     user = await UserRepository(session).get_by_id(claims.user_id)
-    if user is None or user.role != claims.role:
+    if user is None or user.role != claims.role or user.auth_version != claims.auth_version:
         raise AuthenticationRequiredError()
     return user
 
@@ -168,9 +168,9 @@ async def enforce_rate_limit(
     limiter: RateLimiter,
 ) -> None:
     client_ip = request.client.host if request.client is not None else "unknown"
-    subject_key = RateLimitKeyFactory(
-        settings.rate_limit_hmac_key.get_secret_value()
-    ).for_ip(client_ip)
+    subject_key = RateLimitKeyFactory(settings.rate_limit_hmac_key.get_secret_value()).for_ip(
+        client_ip
+    )
     result = await limiter.check(
         scope=scope,
         subject_key=subject_key,
@@ -179,4 +179,3 @@ async def enforce_rate_limit(
     )
     if not result.allowed:
         raise RateLimitExceededError(retry_after=result.retry_after)
-

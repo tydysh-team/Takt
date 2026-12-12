@@ -12,6 +12,7 @@ import type {
 const currentUserSchema = z.object({
   id: z.uuid(),
   email: z.email(),
+  email_verified_at: z.string().nullable(),
   role: z.enum(["TEACHER", "STUDENT", "ADMIN"]),
   first_name: z.string().min(1),
   last_name: z.string().min(1),
@@ -65,4 +66,11 @@ export const authApi = {
       body: payload,
       csrf: true,
     }),
+  requestVerification: () => apiRequest<undefined>("/auth/email-verification/request", { method: "POST", csrf: true }),
+  confirmVerification: (token: string, current_password: string) =>
+    apiRequest<undefined>("/auth/email-verification/confirm", { method: "POST", body: { token, current_password }, csrf: true, retryAfterRefresh: false }),
+  requestPasswordReset: (email: string) =>
+    apiRequest<{ message: string }>("/auth/password-reset/request", { method: "POST", body: { email }, authenticated: false, retryAfterRefresh: false }),
+  confirmPasswordReset: (token: string, new_password: string) =>
+    apiRequest<undefined>("/auth/password-reset/confirm", { method: "POST", body: { token, new_password }, authenticated: false, retryAfterRefresh: false }),
 };

@@ -15,14 +15,16 @@ export class ApiError extends Error {
   readonly status: number;
   readonly details: ApiErrorDetail[];
   readonly context: Record<string, unknown> | null;
+  readonly retryAfter: number | null;
 
-  constructor(code: string, message: string, status: number, details: ApiErrorDetail[] = [], context: Record<string, unknown> | null = null) {
+  constructor(code: string, message: string, status: number, details: ApiErrorDetail[] = [], context: Record<string, unknown> | null = null, retryAfter: number | null = null) {
     super(message);
     this.name = "ApiError";
     this.code = code;
     this.status = status;
     this.details = details;
     this.context = context;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -83,6 +85,8 @@ function isErrorEnvelope(value: unknown): value is ApiErrorEnvelope {
 }
 
 async function responseError(response: Response): Promise<ApiError> {
+  const retrySeconds = Number(response.headers.get("Retry-After"));
+  const retryAfter = Number.isFinite(retrySeconds) && retrySeconds > 0 ? Math.ceil(retrySeconds) : null;
   let payload: unknown;
   try {
     payload = await response.json();
@@ -97,6 +101,7 @@ async function responseError(response: Response): Promise<ApiError> {
       response.status,
       payload.error.details ?? [],
       payload.error.context ?? null,
+      retryAfter,
     );
   }
 
@@ -104,6 +109,9 @@ async function responseError(response: Response): Promise<ApiError> {
     response.status === 401 ? "authentication_required" : "request_failed",
     "Не удалось выполнить запрос. Попробуйте ещё раз.",
     response.status,
+    [],
+    null,
+    retryAfter,
   );
 }
 

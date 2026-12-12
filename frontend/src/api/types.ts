@@ -105,6 +105,7 @@ export interface AccessTokenResponse {
 export interface CurrentUser {
   id: string;
   email: string;
+  email_verified_at?: string | null;
   role: RoleCode;
   first_name: string;
   last_name: string;
