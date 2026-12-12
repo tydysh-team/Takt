@@ -55,6 +55,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=[
             "Authorization", "Content-Type", "Idempotency-Key", resolved_settings.csrf_header_name
         ],
+        expose_headers=["Retry-After", "X-Resend-After"],
         allow_private_network=resolved_settings.allow_private_network_cors,
     )
     application.add_middleware(

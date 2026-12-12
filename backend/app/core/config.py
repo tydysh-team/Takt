@@ -67,6 +67,9 @@ class Settings(BaseSettings):
     register_rate_limit: int = Field(default=3, ge=1, le=100)
     invitation_accept_rate_limit: int = Field(default=10, ge=1, le=100)
     rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
+    account_action_resend_seconds: int = Field(default=60, ge=1, le=3600)
+    account_action_hourly_limit: int = Field(default=5, ge=1, le=100)
+    account_action_ip_limit: int = Field(default=20, ge=1, le=1000)
 
     @field_validator("totp_encryption_key", "mfa_backup_hmac_key", mode="before")
     @classmethod

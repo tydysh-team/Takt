@@ -7,18 +7,14 @@ import { useAuth } from "./auth-context";
 import { authApi } from "./auth-api";
 import { Alert } from "../../components/ui/Feedback";
 import { useMfaStatus } from "./mfa-status";
+import { useResendCooldown } from "./use-resend-cooldown";
 
 export function SecurityHub() {
   const status = useMfaStatus();
   const { user, updateCurrentUser } = useAuth();
   const [pending, setPending] = useState(false);
-  const [remaining, setRemaining] = useState(0);
+  const [remaining, startCooldown] = useResendCooldown();
   const [message, setMessage] = useState<string | null>(null);
-  useEffect(() => {
-    if (remaining <= 0) return;
-    const timer = window.setTimeout(() => { setRemaining((value) => value - 1); }, 1000);
-    return () => { window.clearTimeout(timer); };
-  }, [remaining]);
   useEffect(() => {
     void authApi.currentUser().then(updateCurrentUser).catch(() => undefined);
   }, [updateCurrentUser]);
@@ -26,12 +22,12 @@ export function SecurityHub() {
     if (pending || remaining > 0) return;
     setPending(true); setMessage(null);
     try {
-      await authApi.requestVerification();
+      const resendAfter = await authApi.requestVerification();
       setMessage("Письмо отправлено. Проверьте почту и откройте ссылку из письма.");
-      setRemaining(60);
+      startCooldown(resendAfter ?? 60);
     } catch (error) {
       setMessage(readableError(error));
-      if (error instanceof ApiError && error.status === 429) setRemaining(error.retryAfter ?? 60);
+      if (error instanceof ApiError && error.status === 429) startCooldown(error.retryAfter ?? 60);
     } finally { setPending(false); }
   };
 

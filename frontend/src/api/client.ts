@@ -36,7 +36,7 @@ interface RequestOptions {
   authenticated?: boolean;
   retryAfterRefresh?: boolean;
   csrf?: boolean;
-  responseType?: "blob";
+  responseType?: "blob" | "raw";
 }
 
 let accessToken: string | null = null;
@@ -147,6 +147,7 @@ async function execute<T>(path: string, options: RequestOptions): Promise<T> {
   }
 
   if (!response.ok) throw await responseError(response);
+  if (options.responseType === "raw") return response as T;
   if (response.status === 204) return undefined as T;
   if (options.responseType === "blob") return (await response.blob()) as T;
   return (await response.json()) as T;

@@ -13,6 +13,7 @@ from typing import Protocol
 class RateLimitResult:
     allowed: bool
     retry_after: int = 0
+    next_allowed_after: int = 0
 
 
 class RateLimiter(Protocol):
@@ -54,7 +55,12 @@ class InMemoryRateLimiter:
                 retry_after = max(1, math.ceil(window_seconds - (now - events[0])))
                 return RateLimitResult(allowed=False, retry_after=retry_after)
             events.append(now)
-            return RateLimitResult(allowed=True)
+            next_allowed_after = (
+                max(1, math.ceil(window_seconds - (now - events[0])))
+                if len(events) >= limit
+                else 0
+            )
+            return RateLimitResult(allowed=True, next_allowed_after=next_allowed_after)
 
 
 class RateLimitKeyFactory:

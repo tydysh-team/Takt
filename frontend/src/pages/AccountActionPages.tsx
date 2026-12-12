@@ -1,4 +1,4 @@
-import { useEffect, useState, type SyntheticEvent } from "react";
+import { useState, type SyntheticEvent } from "react";
 import { Link } from "react-router-dom";
 
 import { ApiError, readableError } from "../api/client";
@@ -9,32 +9,23 @@ import { Input } from "../components/ui/FormField";
 import { actionToken, clearActionToken } from "../features/auth/action-link";
 import { authApi } from "../features/auth/auth-api";
 import { useAuth } from "../features/auth/auth-context";
-
-function useCooldown() {
-  const [remaining, setRemaining] = useState(0);
-  useEffect(() => {
-    if (remaining <= 0) return;
-    const timer = window.setTimeout(() => { setRemaining((value) => value - 1); }, 1000);
-    return () => { window.clearTimeout(timer); };
-  }, [remaining]);
-  return [remaining, setRemaining] as const;
-}
+import { useResendCooldown } from "../features/auth/use-resend-cooldown";
 
 export function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
   const [pending, setPending] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [remaining, setRemaining] = useCooldown();
+  const [remaining, startCooldown] = useResendCooldown();
   const submit = async (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (pending || remaining > 0) return;
     setPending(true); setError(null);
     try {
-      await authApi.requestPasswordReset(email.trim().toLowerCase());
-      setSent(true); setRemaining(60);
+      const resendAfter = await authApi.requestPasswordReset(email.trim().toLowerCase());
+      setSent(true); startCooldown(resendAfter ?? 60);
     } catch (reason) {
-      if (reason instanceof ApiError && reason.status === 429) setRemaining(reason.retryAfter ?? 60);
+      if (reason instanceof ApiError && reason.status === 429) startCooldown(reason.retryAfter ?? 60);
       setError(readableError(reason));
     } finally { setPending(false); }
   };

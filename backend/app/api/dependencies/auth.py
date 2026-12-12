@@ -13,7 +13,12 @@ from app.core.exceptions import (
     RateLimitExceededError,
 )
 from app.core.invitation_codes import InvitationCodeService
-from app.core.rate_limit import InMemoryRateLimiter, RateLimiter, RateLimitKeyFactory
+from app.core.rate_limit import (
+    InMemoryRateLimiter,
+    RateLimiter,
+    RateLimitKeyFactory,
+    RateLimitResult,
+)
 from app.core.security import PasswordService, TokenService
 from app.db.session import get_db_session
 from app.models.enums import RoleCode
@@ -166,7 +171,8 @@ async def enforce_rate_limit(
     limit: int,
     settings: Settings,
     limiter: RateLimiter,
-) -> None:
+    window_seconds: int | None = None,
+) -> RateLimitResult:
     client_ip = request.client.host if request.client is not None else "unknown"
     subject_key = RateLimitKeyFactory(settings.rate_limit_hmac_key.get_secret_value()).for_ip(
         client_ip
@@ -175,7 +181,10 @@ async def enforce_rate_limit(
         scope=scope,
         subject_key=subject_key,
         limit=limit,
-        window_seconds=settings.rate_limit_window_seconds,
+        window_seconds=(
+            settings.rate_limit_window_seconds if window_seconds is None else window_seconds
+        ),
     )
     if not result.allowed:
         raise RateLimitExceededError(retry_after=result.retry_after)
+    return result

@@ -39,17 +39,28 @@ NEUTRAL = (
 
 async def _limit(
     request: Request, settings: Settings, limiter: RateLimiter, scope: str, subject: str
-) -> None:
-    await enforce_rate_limit(
-        request=request, scope=f"{scope}:ip", limit=20, settings=settings, limiter=limiter
+) -> int:
+    ip_result = await enforce_rate_limit(
+        request=request,
+        scope="account-action:request:ip",
+        limit=settings.account_action_ip_limit,
+        settings=settings,
+        limiter=limiter,
+        window_seconds=60,
     )
+    cooldown = ip_result.next_allowed_after
     key = RateLimitKeyFactory(settings.rate_limit_hmac_key.get_secret_value()).for_user(subject)
-    for suffix, limit, seconds in (("minute", 1, 60), ("hour", 5, 3600)):
+    for suffix, limit, seconds in (
+        ("resend", 1, settings.account_action_resend_seconds),
+        ("hour", settings.account_action_hourly_limit, 3600),
+    ):
         result = await limiter.check(
             scope=f"{scope}:{suffix}", subject_key=key, limit=limit, window_seconds=seconds
         )
         if not result.allowed:
-            raise RateLimitExceededError(retry_after=result.retry_after)
+            raise RateLimitExceededError(retry_after=max(cooldown, result.retry_after))
+        cooldown = max(cooldown, result.next_allowed_after)
+    return cooldown
 
 
 async def _reset_email(email: str, settings: Settings) -> None:
@@ -92,8 +103,11 @@ async def request_verification(
 ) -> Response:
     validate_csrf(request, settings, tokens)
     if user.email_verified_at is not None:
-        return Response(status_code=204, headers={"Cache-Control": "no-store"})
-    await _limit(request, settings, limiter, "email-verification", str(user.id))
+        return Response(
+            status_code=204,
+            headers={"Cache-Control": "no-store", "X-Resend-After": "0"},
+        )
+    cooldown = await _limit(request, settings, limiter, "email-verification", str(user.id))
     result = await AccountActionService(session, settings, passwords).issue(
         user.id, "email_verification"
     )
@@ -112,7 +126,13 @@ async def request_verification(
             "Ссылка действительна 24 часа. Если вы не запрашивали подтверждение, "
             "проигнорируйте письмо.",
         )
-    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+    return Response(
+        status_code=204,
+        headers={
+            "Cache-Control": "no-store",
+            "X-Resend-After": str(cooldown),
+        },
+    )
 
 
 @router.post("/email-verification/confirm")
@@ -147,12 +167,14 @@ async def confirm_verification(
 async def request_reset(
     payload: PasswordResetRequest,
     request: Request,
+    response: Response,
     background: BackgroundTasks,
     settings: Annotated[Settings, Depends(get_settings)],
     limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
 ) -> dict[str, str]:
     email = str(payload.email).strip().lower()
-    await _limit(request, settings, limiter, "password-reset", email)
+    cooldown = await _limit(request, settings, limiter, "password-reset", email)
+    response.headers["X-Resend-After"] = str(cooldown)
     background.add_task(_reset_email, email, settings)
     return {"message": NEUTRAL}
 

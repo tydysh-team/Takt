@@ -19,6 +19,13 @@ const currentUserSchema = z.object({
   middle_name: z.string().nullable(),
 });
 
+function resendAfter(response: Response): number | null {
+  const value = response.headers.get("X-Resend-After");
+  if (value === null) return null;
+  const seconds = Number(value);
+  return Number.isFinite(seconds) && seconds >= 0 ? Math.ceil(seconds) : null;
+}
+
 export const authApi = {
   currentUser: async (): Promise<CurrentUser> => {
     const payload = await apiRequest<unknown>("/me", { retryAfterRefresh: false });
@@ -66,11 +73,16 @@ export const authApi = {
       body: payload,
       csrf: true,
     }),
-  requestVerification: () => apiRequest<undefined>("/auth/email-verification/request", { method: "POST", csrf: true }),
+  requestVerification: async () => {
+    const response = await apiRequest<Response>("/auth/email-verification/request", { method: "POST", csrf: true, responseType: "raw" });
+    return resendAfter(response);
+  },
   confirmVerification: (token: string, current_password: string) =>
     apiRequest<undefined>("/auth/email-verification/confirm", { method: "POST", body: { token, current_password }, csrf: true, retryAfterRefresh: false }),
-  requestPasswordReset: (email: string) =>
-    apiRequest<{ message: string }>("/auth/password-reset/request", { method: "POST", body: { email }, authenticated: false, retryAfterRefresh: false }),
+  requestPasswordReset: async (email: string) => {
+    const response = await apiRequest<Response>("/auth/password-reset/request", { method: "POST", body: { email }, authenticated: false, retryAfterRefresh: false, responseType: "raw" });
+    return resendAfter(response);
+  },
   confirmPasswordReset: (token: string, new_password: string) =>
     apiRequest<undefined>("/auth/password-reset/confirm", { method: "POST", body: { token, new_password }, authenticated: false, retryAfterRefresh: false }),
 };
