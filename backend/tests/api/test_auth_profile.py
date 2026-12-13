@@ -564,9 +564,14 @@ async def test_disabled_account_cannot_use_access_or_refresh(api_context: ApiTes
     response = await api_context.client.get(
         "/api/v1/me", headers={"Authorization": f"Bearer {token}"}
     )
-    assert response.status_code == 403
+    assert response.status_code == 401
     assert (await login_user(api_context, email)).status_code == 401
     refresh = await api_context.client.post(
         "/api/v1/auth/refresh", headers={"X-CSRF-Token": csrf}
     )
     assert refresh.status_code == 401
+    user.is_active = True
+    await api_context.session.commit()
+    assert (await api_context.client.get(
+        "/api/v1/me", headers={"Authorization": f"Bearer {token}"}
+    )).status_code == 401

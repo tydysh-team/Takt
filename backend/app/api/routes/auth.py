@@ -243,6 +243,7 @@ async def disable_mfa(
 async def regenerate_mfa_backup_codes(
     payload: MfaManageRequest,
     request: Request,
+    response: Response,
     user: Annotated[User, Depends(get_current_active_user)],
     service: Annotated[AuthService, Depends(get_auth_service)],
     settings: Annotated[Settings, Depends(get_settings)],
@@ -254,6 +255,7 @@ async def regenerate_mfa_backup_codes(
     codes = await service.mfa.regenerate(
         user.id, payload.current_password.get_secret_value(), payload.code
     )
+    clear_auth_cookies(response, settings)
     return MfaBackupCodesResponse(backup_codes=codes)
 
 

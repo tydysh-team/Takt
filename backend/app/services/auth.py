@@ -2,7 +2,6 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,9 +15,7 @@ from app.core.exceptions import (
     RefreshReplayError,
 )
 from app.core.security import AccessToken, PasswordService, TokenService, utc_now
-from app.models.account_action_token import AccountActionToken
 from app.models.enums import RoleCode
-from app.models.mfa import MfaChallenge
 from app.models.profile import Profile
 from app.models.refresh_session import RefreshSession
 from app.models.role_profiles import StudentProfile, TeacherProfile
@@ -27,6 +24,7 @@ from app.repositories.refresh_sessions import RefreshSessionRepository
 from app.repositories.users import UserRepository
 from app.schemas.auth import ChangePasswordRequest, LoginRequest, RegisterRequest
 from app.services.mfa import MfaChallengeResult, MfaService
+from app.services.session_revocation import revoke_account_access
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,22 +220,7 @@ class AuthService:
 
             now = utc_now()
             user.password_hash = self._passwords.hash(new_password)
-            user.auth_version += 1
-            await self._refresh_sessions.revoke_user(user.id, now)
-            await self._session.execute(
-                update(AccountActionToken)
-                .where(
-                    AccountActionToken.user_id == user.id,
-                    AccountActionToken.used_at.is_(None),
-                    AccountActionToken.revoked_at.is_(None),
-                )
-                .values(revoked_at=now)
-            )
-            await self._session.execute(
-                update(MfaChallenge)
-                .where(MfaChallenge.user_id == user.id, MfaChallenge.consumed_at.is_(None))
-                .values(consumed_at=now)
-            )
+            await revoke_account_access(self._session, user, now)
             await self._session.commit()
         except Exception:
             await self._session.rollback()

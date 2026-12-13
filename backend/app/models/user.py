@@ -12,8 +12,8 @@ from sqlalchemy import (
     UniqueConstraint,
     event,
     inspect,
+    select,
     text,
-    update,
 )
 from sqlalchemy.dialects.postgresql import UUID as PostgreSQLUUID
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
@@ -78,36 +78,30 @@ class User(TimestampMixin, Base):
 
 
 @event.listens_for(Session, "before_flush")
-def invalidate_changed_email(session: Session, _flush_context: object, _instances: object) -> None:
-    """An admin email edit invalidates verification and outstanding links atomically."""
+def invalidate_changed_identity(
+    session: Session, _flush_context: object, _instances: object
+) -> None:
+    """Serialize administrative identity edits with auth flows before touching child rows."""
     from app.core.security import utc_now
-    from app.models.account_action_token import AccountActionToken
-    from app.models.refresh_session import RefreshSession
+    from app.services.session_revocation import revocation_statements
 
-    for candidate in session.dirty:
-        if (
-            not isinstance(candidate, User)
-            or not inspect(candidate).attrs.email.history.has_changes()
-        ):
+    users = sorted((obj for obj in session.dirty if isinstance(obj, User)), key=lambda obj: obj.id)
+    for candidate in users:
+        attrs = inspect(candidate).attrs
+        email_changed = attrs.email.history.has_changes()
+        privilege_changed = (
+            attrs.role.history.has_changes() or attrs.is_active.history.has_changes()
+        )
+        if not (email_changed or privilege_changed):
             continue
+        # Select a column, not the ORM instance, so pending edits survive the lock.
+        current_version = session.execute(
+            select(User.auth_version).where(User.id == candidate.id).with_for_update()
+        ).scalar_one()
         now = utc_now()
-        candidate.email = candidate.email.strip().lower()
-        candidate.email_verified_at = None
-        candidate.auth_version += 1
-        session.execute(
-            update(AccountActionToken)
-            .where(
-                AccountActionToken.user_id == candidate.id,
-                AccountActionToken.used_at.is_(None),
-                AccountActionToken.revoked_at.is_(None),
-            )
-            .values(revoked_at=now)
-        )
-        session.execute(
-            update(RefreshSession)
-            .where(
-                RefreshSession.user_id == candidate.id,
-                RefreshSession.revoked_at.is_(None),
-            )
-            .values(revoked_at=now)
-        )
+        if email_changed:
+            candidate.email = candidate.email.strip().lower()
+            candidate.email_verified_at = None
+        candidate.auth_version = max(candidate.auth_version, current_version) + 1
+        for statement in revocation_statements(candidate.id, now):
+            session.execute(statement)

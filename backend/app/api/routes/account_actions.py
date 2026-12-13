@@ -16,9 +16,10 @@ from app.api.dependencies.auth import (
 )
 from app.core.config import Settings, get_settings
 from app.core.exceptions import RateLimitExceededError
-from app.core.rate_limit import RateLimiter, RateLimitKeyFactory
+from app.core.rate_limit import RateLimiter, RateLimitKeyFactory, RateLimitRule
 from app.core.security import PasswordService, TokenService
 from app.db.session import get_db_session, session_factory
+from app.models.enums import RoleCode
 from app.models.user import User
 from app.repositories.users import UserRepository
 from app.schemas.auth import (
@@ -40,34 +41,27 @@ NEUTRAL = (
 async def _limit(
     request: Request, settings: Settings, limiter: RateLimiter, scope: str, subject: str
 ) -> int:
-    ip_result = await enforce_rate_limit(
-        request=request,
-        scope="account-action:request:ip",
-        limit=settings.account_action_ip_limit,
-        settings=settings,
-        limiter=limiter,
-        window_seconds=60,
+    keys = RateLimitKeyFactory(settings.rate_limit_hmac_key.get_secret_value())
+    ip = keys.for_ip(request.client.host if request.client else "unknown")
+    key = keys.for_user(subject)
+    result = await limiter.check_all(
+        RateLimitRule("account-action:request:ip", ip, settings.account_action_ip_limit, 60),
+        RateLimitRule(f"{scope}:resend", key, 1, settings.account_action_resend_seconds),
+        RateLimitRule(f"{scope}:hour", key, settings.account_action_hourly_limit, 3600),
     )
-    cooldown = ip_result.next_allowed_after
-    key = RateLimitKeyFactory(settings.rate_limit_hmac_key.get_secret_value()).for_user(subject)
-    for suffix, limit, seconds in (
-        ("resend", 1, settings.account_action_resend_seconds),
-        ("hour", settings.account_action_hourly_limit, 3600),
-    ):
-        result = await limiter.check(
-            scope=f"{scope}:{suffix}", subject_key=key, limit=limit, window_seconds=seconds
-        )
-        if not result.allowed:
-            raise RateLimitExceededError(retry_after=max(cooldown, result.retry_after))
-        cooldown = max(cooldown, result.next_allowed_after)
-    return cooldown
+    if not result.allowed:
+        raise RateLimitExceededError(retry_after=result.retry_after)
+    return result.next_allowed_after
 
 
 async def _reset_email(email: str, settings: Settings) -> None:
     try:
         async with session_factory() as session:
             user = await UserRepository(session).get_by_email(email)
-            if user is None or not user.is_active or user.email_verified_at is None:
+            if (
+                user is None or not user.is_active or user.email_verified_at is None
+                or user.role == RoleCode.ADMIN
+            ):
                 return
             result = await AccountActionService(session, settings, PasswordService()).issue(
                 user.id, "password_reset", expected_email=email

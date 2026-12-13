@@ -16,9 +16,9 @@ from app.core.exceptions import (
 )
 from app.core.security import PasswordService, utc_now
 from app.models.account_action_token import AccountActionToken
-from app.models.mfa import MfaChallenge
-from app.repositories.refresh_sessions import RefreshSessionRepository
+from app.models.enums import RoleCode
 from app.repositories.users import UserRepository
+from app.services.session_revocation import revoke_account_access
 
 
 def digest(raw: str) -> str:
@@ -45,7 +45,9 @@ class AccountActionService:
             if purpose == "email_verification" and user.email_verified_at is not None:
                 await self.session.rollback()
                 return None
-            if purpose == "password_reset" and user.email_verified_at is None:
+            if purpose == "password_reset" and (
+                user.email_verified_at is None or user.role == RoleCode.ADMIN
+            ):
                 await self.session.rollback()
                 return None
             now = utc_now()
@@ -120,7 +122,10 @@ class AccountActionService:
             ):
                 raise AccountActionInvalidError()
             if purpose == "email_verification":
-                if user_id != user.id or current_password is None:
+                if (
+                    user_id != user.id or current_password is None
+                    or user.email_verified_at is not None
+                ):
                     raise AccountActionInvalidError()
                 if not self.passwords.verify(user.password_hash, current_password):
                     token.attempts += 1
@@ -128,16 +133,18 @@ class AccountActionService:
                     raise CurrentPasswordInvalidError()
                 user.email_verified_at = now
             else:
-                if user.email_verified_at is None or new_password is None:
+                if (
+                    user.email_verified_at is None or new_password is None
+                    or user.role == RoleCode.ADMIN
+                ):
                     raise AccountActionInvalidError()
                 user.password_hash = self.passwords.hash(new_password)
-                user.auth_version += 1
-                await RefreshSessionRepository(self.session).revoke_user(user.id, now)
-                await self.session.execute(
-                    update(MfaChallenge)
-                    .where(MfaChallenge.user_id == user.id, MfaChallenge.consumed_at.is_(None))
-                    .values(consumed_at=now)
-                )
+                # Flush consumption first so revocation affects only the remaining links.
+                token.used_at = now
+                await self.session.flush()
+                await revoke_account_access(self.session, user, now)
+                await self.session.commit()
+                return user.email
             token.used_at = now
             await self.session.execute(
                 update(AccountActionToken)
