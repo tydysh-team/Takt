@@ -100,7 +100,9 @@ $env:TEST_DATABASE_URL = $env:DATABASE_URL
 - Swagger UI: http://localhost:8000/api/docs
 - ReDoc: http://localhost:8000/api/redoc
 - OpenAPI JSON: http://localhost:8000/api/openapi.json
-- SQLAdmin: http://localhost:8000/admin
+- SQLAdmin: http://localhost:8000/admin. Для входа требуется заранее подключённый
+  TOTP или его одноразовый резервный код. Для первоначальной настройки войдите
+  в обычный кабинет ADMIN и откройте «Профиль → Безопасность → 2FA».
 - PostgreSQL: `localhost:5432` (loopback only)
 
 ## 6. Demo accounts

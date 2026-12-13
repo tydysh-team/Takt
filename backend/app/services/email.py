@@ -83,5 +83,5 @@ class EmailService:
 async def send_safely(service: EmailService, *args: str) -> None:
     try:
         await service.send(*args)
-    except (OSError, smtplib.SMTPException, TimeoutError):
+    except (OSError, smtplib.SMTPException, ValueError):
         logger.warning("Email delivery failed")
