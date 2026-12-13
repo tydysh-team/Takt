@@ -45,7 +45,7 @@ export function LoginPage() {
       if ("mfa_required" in user) {
         setChallenge(user.challenge);
       } else {
-        destination = returnToVerification ? "/verify-email" : user.role === "ADMIN" ? "/profile" : "/dashboard";
+        destination = returnToVerification ? `/verify-email${location.hash}` : user.role === "ADMIN" ? "/profile" : "/dashboard";
       }
     } catch (error) {
       setServerError(readableError(error));
@@ -67,7 +67,7 @@ export function LoginPage() {
       const user = await verifyMfaLogin({ challenge, code: mfaCode.trim() });
       setChallenge(null);
       setMfaCode("");
-      await navigate(returnToVerification ? "/verify-email" : user.role === "ADMIN" ? "/profile" : "/dashboard", { replace: true });
+      await navigate(returnToVerification ? `/verify-email${location.hash}` : user.role === "ADMIN" ? "/profile" : "/dashboard", { replace: true });
     } catch (error) {
       if (error instanceof ApiError && error.code === "mfa_challenge_invalid") {
         setChallenge(null);

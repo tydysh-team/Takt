@@ -1,13 +1,10 @@
-type Purpose = "verification" | "reset";
-const tokens: Record<Purpose, string | null> = { verification: null, reset: null };
-
-export function actionToken(purpose: Purpose): string | null {
-  if (typeof window !== "undefined" && window.location.hash) {
-    const raw = new URLSearchParams(window.location.hash.slice(1)).get("token");
-    window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
-    if (raw && /^[A-Za-z0-9_-]{32,128}$/.test(raw)) tokens[purpose] = raw;
-  }
-  return tokens[purpose];
+export function actionToken(hash: string): string | null {
+  const [token, ...duplicates] = new URLSearchParams(hash.slice(1)).getAll("token");
+  return token && !duplicates.length && /^[A-Za-z0-9_-]{32,128}$/.test(token) ? token : null;
 }
 
-export function clearActionToken(purpose: Purpose): void { tokens[purpose] = null; }
+export function clearActionFragment(pathname: string, hash: string): void {
+  if (window.location.pathname === pathname && window.location.hash === hash) {
+    window.history.replaceState(window.history.state, "", pathname + window.location.search);
+  }
+}
