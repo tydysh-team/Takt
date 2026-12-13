@@ -61,7 +61,7 @@ function setup(role: "TEACHER" | "STUDENT", status: LessonReadDTO["status"] = "i
 it.each(["TEACHER", "STUDENT"] as const)("renders one group card and role-specific details for %s", async (role) => {
   const { container } = setup(role);
   await waitFor(() => { expect(container.querySelectorAll(".schedule-event")).toHaveLength(1); });
-  const card = container.querySelector(".schedule-event")!;
+  const card = screen.getByRole("button", { name: /Групповая алгебра.*Показать детали/ });
   expect(card.textContent).toContain(role === "TEACHER" ? "2 ученика" : "Групповое занятие");
   expect(card.textContent).not.toContain("Борис Иванов");
   if (role === "STUDENT") expect(card.textContent).toContain("Иван Учитель");
@@ -92,7 +92,7 @@ it("shows every blocking participant and keeps the group draft without confirmat
       { student_id: "b", student_name: "Борис Иванов", starts_at: "2035-03-15T12:30:00Z", ends_at: "2035-03-15T13:30:00Z" },
     ] },
   ));
-  fireEvent.click(screen.getByRole("button", { name: /Создать занятие/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Создать занятие/ }));
   fireEvent.click(screen.getByRole("button", { name: "Групповое" }));
   fireEvent.click(screen.getByRole("button", { name: /Участники: выбрано/ }));
   fireEvent.click(screen.getByRole("checkbox", { name: "Анна Петрова" }));
@@ -104,14 +104,15 @@ it("shows every blocking participant and keeps the group draft without confirmat
   await waitFor(() => { expect(create).toHaveBeenCalledWith(expect.objectContaining({ student_ids: ["a", "b"], confirm_conflict: false })); });
   expect(create.mock.calls[0]?.[0]).not.toHaveProperty("student_id");
   expect(await screen.findByText(/Занято: Анна Петрова:/)).toBeTruthy();
+  expect(screen.getByText(/Борис Иванов:/)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Участники: выбрано 2" })).toBeTruthy();
-  expect((screen.getByLabelText("Название") as HTMLInputElement).value).toBe("Новая группа");
+  expect(screen.getByLabelText<HTMLInputElement>("Название").value).toBe("Новая группа");
   expect(screen.queryByText("Создать несмотря на конфликт")).toBeNull();
   expect(within(screen.getByRole("region", { name: "Уведомления" })).queryAllByRole("status")).toHaveLength(0);
 });
 
-function draft(grouped = false, repeat = false) {
-  fireEvent.click(screen.getByRole("button", { name: /Создать занятие/ }));
+async function draft(grouped = false, repeat = false) {
+  fireEvent.click(await screen.findByRole("button", { name: /Создать занятие/ }));
   if (grouped) {
     fireEvent.click(screen.getByRole("button", { name: "Групповое" }));
     fireEvent.click(screen.getByRole("button", { name: /Участники: выбрано/ }));
@@ -132,26 +133,31 @@ function createdLesson(lesson: LessonReadDTO): LessonDTO {
     student_ids: lesson.student ? [lesson.student.id] : ["a", "b"], participant_count: lesson.participant_count ?? 1 };
 }
 
-async function openLesson(container: HTMLElement) {
-  await waitFor(() => { expect(container.querySelector(".schedule-event")).not.toBeNull(); });
-  fireEvent.click(container.querySelector(".schedule-event")!);
+async function openLesson() {
+  fireEvent.click(await screen.findByRole("button", { name: /Групповая алгебра.*Показать детали/ }));
   return screen.findByRole("dialog");
 }
 
 it.each([false, true])("notifies only after the create request succeeds, grouped=%s", async (grouped) => {
   const { container, lesson, client } = setup("TEACHER", "planned", "Europe/Samara", grouped);
   const invalidation = vi.spyOn(client, "invalidateQueries");
-  let resolve!: (lesson: LessonDTO) => void;
+  let resolve: ((lesson: LessonDTO) => void) | undefined;
   const request = new Promise<LessonDTO>((done) => { resolve = done; });
   const create = vi.spyOn(api, "createLesson").mockReturnValue(request);
-  fireEvent.click(draft(grouped));
+  fireEvent.click(await draft(grouped));
   await waitFor(() => { expect(create).toHaveBeenCalledOnce(); });
-  const payload = create.mock.calls[0]![0];
-  expect(payload.starts_at).toBe("2035-12-02T11:30:00Z");
-  expect(payload).toMatchObject(grouped ? { student_ids: ["a", "b"] } : { student_id: "a" });
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({
+    starts_at: "2035-12-02T11:30:00Z",
+    ...(grouped ? { student_ids: ["a", "b"] } : { student_id: "a" }),
+  }));
   const region = screen.getByRole("region", { name: "Уведомления" });
   expect(within(region).queryAllByRole("status")).toHaveLength(0);
-  await act(async () => { resolve(createdLesson(lesson)); });
+  const completeRequest = resolve;
+  if (!completeRequest) throw new Error("Expected a pending create request");
+  await act(async () => {
+    completeRequest(createdLesson(lesson));
+    await request;
+  });
   expect(await within(region).findByText("Занятие успешно создано")).toBeTruthy();
   expect(container.textContent).not.toContain("Занятие успешно создано");
   await waitFor(() => {
@@ -164,17 +170,17 @@ it("uses a separate success toast for a weekly series", async () => {
   const { lesson } = setup("TEACHER");
   const response = createdLesson(lesson);
   const create = vi.spyOn(api, "createLessonSeries").mockResolvedValue([response, { ...response, id: "second" }]);
-  fireEvent.click(draft(true, true));
+  fireEvent.click(await draft(true, true));
   await waitFor(() => { expect(create).toHaveBeenCalledWith(expect.objectContaining({ student_ids: ["a", "b"], recurrence: "weekly", count: 2 })); });
   const region = screen.getByRole("region", { name: "Уведомления" });
   expect(await within(region).findByText("Серия занятий успешно создана")).toBeTruthy();
   expect(within(region).queryByText("Занятие успешно создано")).toBeNull();
 });
 
-it("keeps validation errors beside fields and does not notify or send invalid input", () => {
+it("keeps validation errors beside fields and does not notify or send invalid input", async () => {
   setup("TEACHER");
   const create = vi.spyOn(api, "createLesson");
-  const submit = draft();
+  const submit = await draft();
   fireEvent.input(screen.getByLabelText("Дата"), { target: { value: "32132035" }, inputType: "insertFromPaste" });
   fireEvent.input(screen.getByLabelText("Время"), { target: { value: "2570" }, inputType: "insertFromPaste" });
   fireEvent.click(submit);
@@ -192,7 +198,7 @@ it("retains teacher conflict confirmation and the formatted draft until a confir
       { id: "busy", title: "Другое занятие", starts_at: lesson.starts_at, duration_minutes: 60 },
     ] }))
     .mockResolvedValue(createdLesson(lesson));
-  fireEvent.click(draft(true));
+  fireEvent.click(await draft(true));
   expect(await screen.findByText("Найдено пересечение")).toBeTruthy();
   const region = screen.getByRole("region", { name: "Уведомления" });
   expect(within(region).queryAllByRole("status")).toHaveLength(0);
@@ -204,9 +210,9 @@ it("retains teacher conflict confirmation and the formatted draft until a confir
 });
 
 it.each([false, true])("reuses formatted fields for reschedule and preserves API timezones, grouped=%s", async (grouped) => {
-  const { container, lesson } = setup("TEACHER", "planned", "Europe/Samara", grouped);
+  const { lesson } = setup("TEACHER", "planned", "Europe/Samara", grouped);
   const reschedule = vi.spyOn(api, "rescheduleLesson").mockResolvedValue({ ...lesson, starts_at: "2035-12-02T11:30:00Z" });
-  await openLesson(container);
+  await openLesson();
   fireEvent.click(await screen.findByRole("button", { name: "Перенести…" }));
   expect(screen.getByLabelText<HTMLInputElement>("Новая дата").value).toMatch(/^\d{2}\.\d{2}\.\d{4}$/);
   expect(screen.getByLabelText<HTMLInputElement>("Новое время").value).toBe("14:00");
@@ -218,11 +224,11 @@ it.each([false, true])("reuses formatted fields for reschedule and preserves API
 });
 
 it("retains a blocking student conflict inside the reschedule dialog", async () => {
-  const { container } = setup("TEACHER", "planned");
+  setup("TEACHER", "planned");
   vi.spyOn(api, "rescheduleLesson").mockRejectedValue(new ApiError("student_schedule_conflict", "Занято", 409, [], { conflicts: [
     { student_id: "b", student_name: "Борис Иванов", starts_at: "2035-12-02T15:00:00Z", ends_at: "2035-12-02T16:00:00Z" },
   ] }));
-  await openLesson(container);
+  await openLesson();
   fireEvent.click(await screen.findByRole("button", { name: "Перенести…" }));
   fireEvent.input(screen.getByLabelText("Новая дата"), { target: { value: "02122035" }, inputType: "insertFromPaste" });
   fireEvent.input(screen.getByLabelText("Новое время"), { target: { value: "15:30" }, inputType: "insertFromPaste" });
@@ -236,23 +242,24 @@ it("retains a blocking student conflict inside the reschedule dialog", async () 
 it("notifies after cancellation without an inline success message", async () => {
   const { container, lesson } = setup("TEACHER");
   vi.spyOn(api, "cancelLesson").mockResolvedValue({ ...lesson, status: "cancelled" });
-  await openLesson(container);
-  fireEvent.click(await screen.findByRole("button", { name: "Отменить занятие", exact: true }));
+  await openLesson();
+  fireEvent.click(await screen.findByRole("button", { name: "Отменить занятие" }));
   fireEvent.click(screen.getByRole("button", { name: "Да, отменить занятие" }));
   expect(await within(screen.getByRole("region", { name: "Уведомления" })).findByText("Занятие отменено")).toBeTruthy();
   expect(container.textContent).not.toContain("Занятие отменено");
 });
 
 it("deduplicates successful attendance toasts for consecutive group participants", async () => {
-  const { container, lesson } = setup("TEACHER");
+  const { lesson } = setup("TEACHER");
   const attendance = vi.spyOn(api, "updateLessonAttendance").mockResolvedValue(lesson);
-  const dialog = await openLesson(container);
-  const buttons = await within(dialog).findAllByRole("button", { name: "Не отмечено" });
-  fireEvent.click(buttons[0]!);
+  const dialog = await openLesson();
+  const [first, second] = await within(dialog).findAllByRole<HTMLButtonElement>("button", { name: "Не отмечено" });
+  if (!first || !second) throw new Error("Expected an attendance button for each participant");
+  fireEvent.click(first);
   const region = screen.getByRole("region", { name: "Уведомления" });
   expect(await within(region).findByText("Посещаемость обновлена")).toBeTruthy();
-  await waitFor(() => { expect((buttons[1] as HTMLButtonElement).disabled).toBe(false); });
-  fireEvent.click(buttons[1]!);
+  await waitFor(() => { expect(second.disabled).toBe(false); });
+  fireEvent.click(second);
   await waitFor(() => { expect(attendance).toHaveBeenCalledTimes(2); });
   expect(attendance).toHaveBeenNthCalledWith(1, "group", "not_set", "a");
   expect(attendance).toHaveBeenNthCalledWith(2, "group", "not_set", "b");

@@ -22,7 +22,7 @@ function setup(path = "/schedule") {
       <Route path="/profile" element={<p>Собственный профиль</p>} />
     </Route>
   </Routes></MemoryRouter>);
-  return { ...view, header: view.container.querySelector<HTMLElement>(".workspace__topbar")! };
+  return { ...view, header: screen.getByRole("banner") };
 }
 
 it.each(["name", "avatar"])("opens the existing own profile through the header %s", async (target) => {
@@ -30,8 +30,11 @@ it.each(["name", "avatar"])("opens the existing own profile through the header %
   const location = window.location.href;
   const link = within(header).getByRole("link", { name: target === "avatar" ? "Открыть свой профиль" : "Анна Петрова" });
   expect(link.getAttribute("href")).toBe("/profile");
-  if (target === "avatar") fireEvent.click(link.querySelector(".avatar")!);
-  else fireEvent.click(link);
+  if (target === "avatar") {
+    const avatar = link.querySelector(".avatar");
+    if (!avatar) throw new Error("Expected an avatar inside the profile link");
+    fireEvent.click(avatar);
+  } else fireEvent.click(link);
   expect(await screen.findByText("Собственный профиль")).toBeTruthy();
   expect(window.location.href).toBe(location);
 });

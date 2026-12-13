@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Temporal } from "@js-temporal/polyfill";
 import { Link } from "react-router-dom";
 
@@ -16,7 +16,8 @@ import { LessonTimePicker } from "../features/lessons/LessonTimePicker";
 import { formatLessonDate, lessonFormErrors, parseLessonDate } from "../features/lessons/lesson-form-validation";
 import { Alert, ErrorState, LoadingState } from "../components/ui/Feedback";
 import { useAuth } from "../features/auth/auth-context";
-import { LessonParticipants, participantIds, groupLabel } from "../features/lessons/LessonParticipants";
+import { LessonParticipants } from "../features/lessons/LessonParticipants";
+import { groupLabel, participantIds } from "../features/lessons/lesson-participants";
 import { LessonCreateForm, type StudentPickerState } from "../features/lessons/LessonCreateForm";
 import { lessonActions } from "../features/lessons/lesson-actions";
 import { describeSeriesConflicts, findLessonConflicts, formatConflictRange, seriesConflictCandidates } from "../features/lessons/conflict-check";
@@ -255,18 +256,12 @@ export function SchedulePage({ viewedTeacher, viewedStudent }: SchedulePageProps
     setCreateTimeError(null);
     setCheckingConflicts(true);
     try {
-      if (formPayload.recurrence) {
-        const basePayload = {
-          ...(formPayload.student_ids ? { student_ids: formPayload.student_ids } : { student_id: formPayload.student_id! }),
-          title: formPayload.title,
-          ...(formPayload.description !== undefined ? { description: formPayload.description } : {}),
-          starts_at: formPayload.starts_at,
-          duration_minutes: formPayload.duration_minutes,
-        };
+      const { recurrence, ...basePayload } = formPayload;
+      if (recurrence) {
         const payload: LessonSeriesPayload = {
           ...basePayload,
           recurrence: "weekly",
-          count: formPayload.recurrence.count,
+          count: recurrence.count,
           confirm_conflict,
         };
         try {
@@ -281,7 +276,7 @@ export function SchedulePage({ viewedTeacher, viewedStudent }: SchedulePageProps
           } else throw error;
         }
       } else {
-        await api.createLesson({ ...formPayload, confirm_conflict });
+        await api.createLesson({ ...basePayload, confirm_conflict });
         setCreateOpen(false);
         notify("Занятие успешно создано");
         await invalidateLessonRelated(queryClient, "TEACHER", formPayload.student_ids ?? formPayload.student_id);
@@ -432,7 +427,7 @@ export function SchedulePage({ viewedTeacher, viewedStudent }: SchedulePageProps
   const selectedSummary = displayedItems.find((lesson): lesson is LessonReadDTO & { type: "lesson" } => lesson.type === "lesson" && lesson.id === selectedCalendarLessonId) ?? null;
   const lessonDetails = useQuery({
     queryKey: ["lessons", "detail", selectedCalendarLessonId],
-    queryFn: () => api.lesson(selectedCalendarLessonId!),
+    queryFn: selectedCalendarLessonId ? () => api.lesson(selectedCalendarLessonId) : skipToken,
     enabled: Boolean(selectedCalendarLessonId && (selectedSummary?.participant_count ?? 1) > 1),
   });
   const selectedCalendarLesson = lessonDetails.data?.id === selectedCalendarLessonId ? lessonDetails.data : selectedSummary;
