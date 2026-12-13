@@ -12,7 +12,7 @@ import type {
 const currentUserSchema = z.object({
   id: z.uuid(),
   email: z.email(),
-  email_verified_at: z.string().nullable(),
+  email_verified_at: z.iso.datetime({ offset: true }).nullable().catch(null),
   role: z.enum(["TEACHER", "STUDENT", "ADMIN"]),
   first_name: z.string().min(1),
   last_name: z.string().min(1),
