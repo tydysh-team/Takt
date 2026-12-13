@@ -1,6 +1,7 @@
 """SQLAlchemy persistence models registered for Alembic metadata discovery."""
 
 from app.models.account_action_token import AccountActionToken
+from app.models.admin_session import AdminSession
 from app.models.enums import RelationStatus, RoleCode
 from app.models.homework import Homework, HomeworkAttachment, HomeworkReview, HomeworkSubmission
 from app.models.lesson import Lesson, LessonParticipant
@@ -14,6 +15,7 @@ from app.models.user import User
 
 __all__ = [
     "AccountActionToken",
+    "AdminSession",
     "Lesson",
     "LessonParticipant",
     "Homework",

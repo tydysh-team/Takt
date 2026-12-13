@@ -11,7 +11,11 @@ from app.api.router import api_router
 from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
-from app.core.middleware import SecurityHeadersMiddleware
+from app.core.middleware import (
+    AdminOriginMiddleware,
+    HomeworkBodyLimitMiddleware,
+    SecurityHeadersMiddleware,
+)
 from app.db.session import engine
 from app.schemas.error import ErrorResponse
 
@@ -44,6 +48,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     application.add_middleware(
+        HomeworkBodyLimitMiddleware, api_prefix=resolved_settings.api_v1_prefix
+    )
+    application.add_middleware(AdminOriginMiddleware)
+    application.add_middleware(
         TrustedHostMiddleware,
         allowed_hosts=resolved_settings.trusted_hosts,
     )
@@ -66,7 +74,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_exception_handlers(application)
     application.include_router(health_router)
     application.include_router(api_router, prefix=resolved_settings.api_v1_prefix)
-    setup_admin(application)
+    application.state.admin = setup_admin(application)
     return application
 
 

@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import utc_now
+from app.core.upload_limits import MAX_FILE_SIZE, MAX_FILES
 from app.models.enums import RelationStatus, RoleCode
 from app.models.homework import (
     Homework,
@@ -41,7 +42,6 @@ from app.schemas.homework import (
 from app.storage.s3 import S3Storage
 
 logger = logging.getLogger(__name__)
-MAX_FILE_SIZE = 10 * 1024 * 1024
 MIME_TYPES = {
     ".pdf": "application/pdf",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -224,7 +224,7 @@ class HomeworkService:
     ) -> HomeworkSubmissionResult:
         if student.role != RoleCode.STUDENT:
             raise HomeworkFailure("forbidden", "Операция недоступна.", 403)
-        if len(files) > 5:
+        if len(files) > MAX_FILES:
             raise HomeworkFailure(
                 "too_many_attachments", "Можно приложить не более пяти файлов.", 422
             )
@@ -441,7 +441,7 @@ class HomeworkService:
     async def create(
         self, teacher: User, payload: HomeworkCreate, files: list[UploadFile], key: UUID
     ) -> HomeworkDTO:
-        if len(files) > 5:
+        if len(files) > MAX_FILES:
             raise HomeworkFailure(
                 "too_many_attachments", "Можно приложить не более пяти файлов.", 422
             )

@@ -33,6 +33,7 @@ os.environ.setdefault(
 )
 
 import httpx  # noqa: E402
+import pytest  # noqa: E402
 import pytest_asyncio  # noqa: E402
 from sqlalchemy.engine import make_url  # noqa: E402
 from sqlalchemy.ext.asyncio import (  # noqa: E402
@@ -77,7 +78,7 @@ def require_test_database_url() -> str:
 
 
 @pytest_asyncio.fixture
-async def api_context() -> AsyncIterator[ApiTestContext]:
+async def api_context(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ApiTestContext]:
     """Run API tests in a rollback-only transaction on a migrated PostgreSQL database."""
     database_url = require_test_database_url()
 
@@ -100,6 +101,9 @@ async def api_context() -> AsyncIterator[ApiTestContext]:
             def override_rate_limiter() -> InMemoryRateLimiter:
                 return limiter
 
+            monkeypatch.setattr("app.admin.get_rate_limiter", override_rate_limiter)
+            for view in app.state.admin.views:
+                monkeypatch.setattr(view, "session_maker", session_factory)
             app.dependency_overrides[get_db_session] = override_session
             app.dependency_overrides[get_rate_limiter] = override_rate_limiter
             transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 12345))
