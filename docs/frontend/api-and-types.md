@@ -72,6 +72,7 @@ DB-only поля (`password_hash`, `code_digest`, refresh sessions, `family_id`,
 | `api.acceptInvitation(code)` | `POST /connections/accept` | `ConnectionAcceptedResponse` |
 | `api.profile()` / `api.updateProfile()` | `GET/PATCH /profile` | `Profile` |
 | `api.searchLessons(filters)` | `POST /lessons/search` | `LessonReadDTO[]` |
+| `api.nextLesson()` | `GET /lessons/next` | `LessonReadDTO \| null` |
 | `api.createLesson()` / `api.createLessonSeries()` | `POST /lessons`, `POST /lessons/series` | `LessonDTO`, `LessonDTO[]` |
 | `api.rescheduleLesson()` / `api.cancelLesson()` / `api.updateLessonAttendance()` | `PATCH /lessons/{id}/schedule`, `POST /lessons/{id}/cancel`, `PUT /lessons/{id}/attendance` | `LessonReadDTO` |
 | `api.personSchedule(id, filters)` | `POST /lessons/people/{id}/schedule` | `PersonScheduleItem[]` (`lesson` / `busy`) |
@@ -98,6 +99,11 @@ DB-only поля (`password_hash`, `code_digest`, refresh sessions, `family_id`,
 `HomeworkStatisticsDTO`: `assigned, submitted, reviewed, late, revision_required, completion_rate: number | null`.
 
 `ProgressResponse`: `student_id, date_from, date_to, attendance, homework, reviews` (`graded_homework`, `average_grade: number | null`). Период — полуоткрытый `date_from <= t < date_to`, timezone-aware ISO 8601; `null` означает N/A, а не ноль. Скрытого score и `comparison` в контракте нет.
+
+Из личного Progress ученик открывает `/schedule?date_from=…&date_to=…`.
+При валидных границах расписание показывает список за этот же период.
+Ссылка возврата сохраняет выбранные даты, обычное недельное расписание
+открывается по `/schedule`.
 
 Auth requests собраны в `features/auth/auth-api.ts`; `AuthProvider` использует register, login, logout и `/api/v1/me`, а refresh остаётся в общем API client.
 
