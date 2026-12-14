@@ -405,5 +405,25 @@ export interface ProgressResponse {
   attendance: LessonHistoryAggregatesDTO;
   homework: HomeworkStatisticsDTO;
   reviews: ReviewStatisticsDTO;
+  comparison?: ProgressComparison | null;
+}
+
+export interface ProgressMetricComparison {
+  current: number | null;
+  previous: number | null;
+  delta: number | null;
+  unit: "percentage_points" | "assignments" | "grade_points";
+  state: "no_current" | "no_baseline" | "unchanged" | "changed";
+}
+
+export interface ProgressComparison {
+  timezone: string;
+  state: "comparable" | "not_calendar_days";
+  current_period: ProgressPeriod;
+  previous_period: ProgressPeriod | null;
+  attendance_rate: ProgressMetricComparison;
+  submitted: ProgressMetricComparison;
+  completion_rate: ProgressMetricComparison;
+  average_grade: ProgressMetricComparison;
 }
 

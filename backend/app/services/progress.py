@@ -1,5 +1,6 @@
 from datetime import datetime
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,9 +11,10 @@ from app.repositories.lessons import LessonRepository
 from app.repositories.review_statistics import ReviewStatisticsRepository
 from app.repositories.teacher_student_relations import TeacherStudentRelationRepository
 from app.schemas.lessons import LessonHistoryRequest
-from app.schemas.progress import ProgressResponse, ReviewStatisticsDTO
+from app.schemas.progress import ProgressResponse, ReviewStatisticsDTO, TeacherProgressResponse
 from app.services.homework_statistics import homework_statistics_dto
 from app.services.lesson_views import calculate_lesson_history_aggregates, lesson_to_history_item
+from app.services.progress_comparison import compare_progress, previous_calendar_period
 
 
 class ProgressService:
@@ -22,13 +24,31 @@ class ProgressService:
         self._reviews = ReviewStatisticsRepository(session)
 
     async def for_teacher(
-        self, teacher: User, student_id: UUID, period: LessonHistoryRequest, *, now: datetime
-    ) -> ProgressResponse:
+        self,
+        teacher: User,
+        student_id: UUID,
+        period: LessonHistoryRequest,
+        *,
+        now: datetime,
+        comparison_timezone: str | None = None,
+    ) -> TeacherProgressResponse:
         if teacher.role != RoleCode.TEACHER or not teacher.is_active:
             raise ForbiddenError()
         if await self._relations.get_student(teacher.id, student_id) is None:
             raise ConnectionNotFoundError()
-        return await self._calculate(student_id, teacher.id, period, now=now)
+        current = await self._calculate(student_id, teacher.id, period, now=now)
+        response = TeacherProgressResponse(**current.model_dump())
+        if comparison_timezone is None:
+            return response
+
+        previous_period = previous_calendar_period(period, ZoneInfo(comparison_timezone))
+        previous = (
+            await self._calculate(student_id, teacher.id, previous_period, now=now)
+            if previous_period is not None
+            else None
+        )
+        response.comparison = compare_progress(current, previous, comparison_timezone)
+        return response
 
     async def for_student(
         self, student: User, period: LessonHistoryRequest, *, now: datetime

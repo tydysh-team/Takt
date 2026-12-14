@@ -659,6 +659,61 @@ async def test_progress_reference_cohort_and_query_count(api_context: ApiTestCon
     assert other_data["reviews"] == {"graded_homework": 0, "average_grade": None}
 
 
+async def test_teacher_period_comparison_is_opt_in_and_scoped(api_context: ApiTestContext) -> None:
+    teacher, token = await actor(api_context, RoleCode.TEACHER)
+    _, outsider = await actor(api_context, RoleCode.TEACHER)
+    student, _ = await actor(api_context, RoleCode.STUDENT)
+    await connect(api_context, teacher, student)
+    start = datetime(2026, 3, 28, 23, tzinfo=UTC)
+    end = datetime(2026, 3, 29, 22, tzinfo=UTC)
+    before = start - timedelta(hours=24)
+    baseline = homework(teacher, student, before, start)
+    assessed = homework(teacher, student, start, end)
+    api_context.session.add_all([
+        baseline, assessed,
+        lesson(teacher, student, before, attendance=AttendanceValue.PRESENT),
+        lesson(teacher, student, start, attendance=AttendanceValue.ABSENT),
+        lesson(teacher, student, end, attendance=AttendanceValue.PRESENT),
+    ])
+    await api_context.session.flush()
+    submission, review = attempt(
+        assessed, 1, start + timedelta(hours=1), ReviewDecision.ACCEPTED, Decimal("0")
+    )
+    assert review is not None
+    api_context.session.add_all([submission, review])
+    await api_context.session.commit()
+    params = period(start, end)
+    url = teacher_path(student)
+    legacy = await api_context.client.get(url, params=params, headers=auth(token))
+    assert legacy.status_code == 200 and "comparison" not in legacy.json()
+    query = {**params, "comparison_timezone": "Europe/Berlin"}
+    response = await api_context.client.get(url, params=query, headers=auth(token))
+    assert response.status_code == 200
+    payload = response.json()
+    compared = payload.pop("comparison")
+    assert payload == legacy.json()
+    assert compared["state"] == "comparable"
+    assert datetime.fromisoformat(compared["previous_period"]["date_from"]) == before
+    assert datetime.fromisoformat(compared["previous_period"]["date_to"]) == start
+    assert compared["attendance_rate"]["delta"] == -100
+    assert compared["submitted"] == {
+        "current": 1, "previous": 0, "delta": 1, "unit": "assignments", "state": "changed"
+    }
+    assert compared["completion_rate"]["delta"] == 100
+    assert compared["average_grade"]["current"] == 0
+    assert compared["average_grade"]["state"] == "no_baseline"
+    denied = await api_context.client.get(url, params=query, headers=auth(outsider))
+    assert denied.status_code == 404
+
+    partial = await api_context.client.get(
+        url, params={**query, "date_from": (start + timedelta(hours=1)).isoformat()},
+        headers=auth(token),
+    )
+    assert partial.status_code == 200
+    assert partial.json()["comparison"]["state"] == "not_calendar_days"
+    assert partial.json()["comparison"]["previous_period"] is None
+
+
 async def test_openapi_progress_contracts() -> None:
     paths = app.openapi()["paths"]
     for path in (

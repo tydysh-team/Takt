@@ -169,8 +169,8 @@ export const api = {
     apiRequest<Profile>("/profile", { method: "PATCH", body: payload }),
   myProgress: (period: ProgressPeriod) =>
     apiRequest<ProgressResponse>(`/students/me/progress?${periodQuery(period)}`),
-  studentProgress: (studentId: string, period: ProgressPeriod) =>
-    apiRequest<ProgressResponse>(`/teachers/me/students/${encodeURIComponent(studentId)}/progress?${periodQuery(period)}`),
+  studentProgress: (studentId: string, period: ProgressPeriod, timezone: string) =>
+    apiRequest<ProgressResponse>(`/teachers/me/students/${encodeURIComponent(studentId)}/progress?${periodQuery(period)}&comparison_timezone=${encodeURIComponent(timezone)}`),
   lessonHistory: (studentId: string, period: ProgressPeriod) =>
     apiRequest<LessonHistoryResponse>(`/teachers/me/students/${encodeURIComponent(studentId)}/lesson-history?${periodQuery(period)}`),
   homeworkStatistics: (studentId: string, period: ProgressPeriod) =>
