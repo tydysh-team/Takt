@@ -8,7 +8,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from conftest import require_test_database_url
-from sqlalchemy import event, select
+from sqlalchemy import delete, event, select
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -503,12 +503,12 @@ async def test_homework_and_review_summary_share_a_snapshot(
     start = datetime(2026, 3, 28, 23, tzinfo=UTC)
     end = start + timedelta(days=1)
     teacher = User(
-        email=f"qa-progress-{uuid4().hex}@example.com",
+        id=uuid4(), email=f"qa-progress-{uuid4().hex}@example.com",
         role=RoleCode.TEACHER, password_hash="test-only", is_active=True,
         teacher_profile=TeacherProfile(),
     )
     student = User(
-        email=f"qa-progress-{uuid4().hex}@example.com",
+        id=uuid4(), email=f"qa-progress-{uuid4().hex}@example.com",
         role=RoleCode.STUDENT, password_hash="test-only", is_active=True,
         student_profile=StudentProfile(),
     )
@@ -549,7 +549,14 @@ async def test_homework_and_review_summary_share_a_snapshot(
             assert next_read.homework.reviewed == next_read.reviews.graded_homework == 1
             assert next_read.reviews.average_grade == 90
     finally:
-        await engine.dispose()
+        try:
+            # The reader and writer need committed fixtures. Remove just this test's
+            # two synthetic users and their dependent rows before the next test.
+            async with sessions() as cleanup:
+                await cleanup.execute(delete(User).where(User.id.in_((teacher.id, student.id))))
+                await cleanup.commit()
+        finally:
+            await engine.dispose()
 
 
 async def test_progress_reference_cohort_and_query_count(api_context: ApiTestContext) -> None:
