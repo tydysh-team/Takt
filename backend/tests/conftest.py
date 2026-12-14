@@ -63,17 +63,12 @@ def require_test_database_url() -> str:
     if value is None:
         raise RuntimeError("TEST_DATABASE_URL must point to a migrated PostgreSQL test database")
     target, application = make_url(value), make_url(settings.database_url)
-    name = (target.database or "").lower()
-    if not (name.endswith("_test") or name.startswith("test_")):
-        raise RuntimeError(
-            "Refusing tests: database name must start with 'test_' or end with '_test'"
-        )
-    if (target.host, target.port or 5432, target.database) == (
-        application.host,
-        application.port or 5432,
-        application.database,
-    ) and settings.app_env != "test":
-        raise RuntimeError("Refusing tests against the application database")
+    if settings.app_env != "test":
+        raise RuntimeError("Database tests require APP_ENV=test")
+    if target.database != "takt_test" or target.host not in ("localhost", "127.0.0.1", "::1"):
+        raise RuntimeError("Database tests require a dedicated loopback takt_test database")
+    if target != application:
+        raise RuntimeError("DATABASE_URL and TEST_DATABASE_URL must target the same QA database")
     return value
 
 
