@@ -8,7 +8,7 @@ import { afterEach, expect, it, vi } from "vitest";
 vi.mock("../shared/config/environment", () => ({ environment: { apiBaseUrl: "http://api.example" } }));
 
 import { api, queryKeys } from "../api/queries";
-import type { CurrentUser, LessonDTO, LessonReadDTO } from "../api/types";
+import type { CurrentUser, LessonDTO, LessonReadDTO, ProgressPeriod } from "../api/types";
 import { AuthContext } from "../features/auth/auth-context";
 import { SchedulePage } from "./SchedulePage";
 import { ToastProvider } from "../components/ui/ToastProvider";
@@ -16,12 +16,12 @@ import { ApiError } from "../api/client";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-function setup(role: "TEACHER" | "STUDENT", status: LessonReadDTO["status"] = "in_progress", timezone = "UTC", grouped = true) {
+function setup(role: "TEACHER" | "STUDENT", status: LessonReadDTO["status"] = "in_progress", timezone = "UTC", grouped = true, period?: ProgressPeriod) {
   const user: CurrentUser = { id: role === "TEACHER" ? "teacher" : "a", role, email: "viewer@example.com",
     first_name: "Viewer", last_name: "Example", middle_name: null };
   const currentDate = Temporal.Now.instant().toZonedDateTimeISO(timezone).toPlainDate();
   const monday = currentDate.subtract({ days: currentDate.dayOfWeek - 1 });
-  const today = new Date(`${monday.toString()}T10:00:00Z`);
+  const today = period ? new Date(Date.parse(period.date_from) + 3600_000) : new Date(`${monday.toString()}T10:00:00Z`);
   const lesson: LessonReadDTO = {
     id: "group", title: "Групповая алгебра", description: "Описание", starts_at: today.toISOString(),
     ends_at: new Date(today.getTime() + 3600_000).toISOString(), duration_minutes: 60,
@@ -54,7 +54,7 @@ function setup(role: "TEACHER" | "STUDENT", status: LessonReadDTO["status"] = "i
   const result = render(<AuthContext.Provider value={{ status: "authenticated", user,
     login: vi.fn(), verifyMfaLogin: vi.fn(), register: vi.fn(), logout: vi.fn(),
     endSession: vi.fn(), updateCurrentUser: vi.fn(),
-  }}><QueryClientProvider client={client}><MemoryRouter><ToastProvider><SchedulePage /></ToastProvider></MemoryRouter></QueryClientProvider></AuthContext.Provider>);
+  }}><QueryClientProvider client={client}><MemoryRouter initialEntries={[period ? "/schedule?" + new URLSearchParams({ ...period }).toString() : "/schedule"]}><ToastProvider><SchedulePage /></ToastProvider></MemoryRouter></QueryClientProvider></AuthContext.Provider>);
   return { ...result, lesson, client };
 }
 
@@ -264,4 +264,19 @@ it("deduplicates successful attendance toasts for consecutive group participants
   expect(attendance).toHaveBeenNthCalledWith(1, "group", "not_set", "a");
   expect(attendance).toHaveBeenNthCalledWith(2, "group", "not_set", "b");
   expect(within(region).getAllByText("Посещаемость обновлена")).toHaveLength(1);
+});
+
+it.each([
+  { name: "DST day", date_from: "2026-03-28T23:00:00Z", date_to: "2026-03-29T22:00:00Z" },
+  { name: "week", date_from: "2026-03-22T23:00:00Z", date_to: "2026-03-29T22:00:00Z" },
+  { name: "several weeks", date_from: "2026-03-15T23:00:00Z", date_to: "2026-04-12T22:00:00Z" },
+])("opens the exact statistics range as a list in the profile timezone for $name", async ({ date_from, date_to }) => {
+  const period = { date_from, date_to };
+  setup("STUDENT", "completed", "Europe/Berlin", false, period);
+  expect(await screen.findByRole("button", { name: /Групповая алгебра.*Показать детали/ })).toBeTruthy();
+  expect(api.searchLessons).toHaveBeenCalledExactlyOnceWith(period);
+  expect(screen.getByText("Занятий за период")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Следующая неделя" })).toBeNull();
+  const back = screen.getByRole("link", { name: "К моему прогрессу" });
+  expect(back.getAttribute("href")).toBe("/progress?" + new URLSearchParams(period).toString());
 });
