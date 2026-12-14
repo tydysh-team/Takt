@@ -41,6 +41,11 @@ def production_settings() -> dict[str, object]:
         "cors_origins": ["https://app.example.com"],
         "smtp_host": "smtp.example.com",
         "smtp_starttls": True,
+        "smtp_ssl": False,
+        "smtp_username": "",
+        "smtp_password": "",
+        "totp_encryption_key": None,
+        "mfa_backup_hmac_key": None,
         **{
             key: "synthetic-production-check-" + key
             for key in ("jwt_secret_key", "refresh_token_hmac_key", "rate_limit_hmac_key",
