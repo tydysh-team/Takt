@@ -1,0 +1,131 @@
+name: takt-release
+
+x-release-backend: &release-backend
+  image: ${COMPOSE_PROJECT_NAME:-takt-release}-backend:local
+  build:
+    context: ./backend
+  environment:
+    APP_ENV: production
+    DATABASE_URL: ${DATABASE_URL:?Configure the isolated release database URL}
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    FRONTEND_PUBLIC_URL: ${PUBLIC_ORIGIN:?Set the exact public HTTPS origin}
+    CORS_ORIGINS: '["${PUBLIC_ORIGIN:?Set the exact public HTTPS origin}"]'
+    CORS_ALLOW_PRIVATE_NETWORK: "false"
+    TRUSTED_HOSTS: '["${PUBLIC_HOST:?Set the HTTPS hostname}","localhost","backend"]'
+    ENABLE_HSTS: "true"
+    JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Generate a JWT key}
+    REFRESH_TOKEN_HMAC_KEY: ${REFRESH_TOKEN_HMAC_KEY:?Generate a refresh key}
+    RATE_LIMIT_HMAC_KEY: ${RATE_LIMIT_HMAC_KEY:?Generate a limiter key}
+    INVITATION_CODE_SECRET: ${INVITATION_CODE_SECRET:?Generate an invitation key}
+    ADMIN_SESSION_SECRET: ${ADMIN_SESSION_SECRET:?Generate an admin key}
+    TOTP_ENCRYPTION_KEY: ${TOTP_ENCRYPTION_KEY:?Generate a Fernet MFA key}
+    MFA_BACKUP_HMAC_KEY: ${MFA_BACKUP_HMAC_KEY:?Generate a recovery code key}
+    S3_ENDPOINT_URL: http://rustfs:9000
+    S3_BUCKET: ${S3_BUCKET:-takt-homework}
+    S3_REGION: us-east-1
+    S3_ACCESS_KEY: ${S3_ACCESS_KEY:?Provision an application storage identity}
+    S3_SECRET_KEY: ${S3_SECRET_KEY:?Provision an application storage secret}
+    SMTP_HOST: ${SMTP_HOST:?Configure a TLS SMTP relay}
+    SMTP_PORT: ${SMTP_PORT:-587}
+    SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
+    SMTP_SSL: ${SMTP_SSL:-false}
+    SMTP_USERNAME: ${SMTP_USERNAME:-}
+    SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+    SMTP_FROM_ADDRESS: ${SMTP_FROM_ADDRESS:?Set a sender address}
+
+services:
+  postgres:
+    image: postgres:17-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Set the release database name}
+      POSTGRES_USER: ${POSTGRES_USER:?Set the release database user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a release database password}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks: [data]
+    restart: unless-stopped
+  rustfs_permissions:
+    image: alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
+    user: root
+    volumes:
+      - rustfs_data:/data
+    command: ["chown", "-R", "10001:10001", "/data"]
+    networks: [data]
+  rustfs:
+    image: rustfs/rustfs:1.0.4@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2
+    environment:
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:?Configure the storage administrator identity}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:?Configure the storage administrator secret}
+    volumes:
+      - rustfs_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:9000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    depends_on:
+      rustfs_permissions:
+        condition: service_completed_successfully
+    networks: [data]
+    restart: unless-stopped
+  migrate:
+    <<: *release-backend
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [data]
+    restart: "no"
+  backend:
+    <<: *release-backend
+    command: ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--proxy-headers", "--forwarded-allow-ips", "*"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      rustfs:
+        condition: service_healthy
+    networks: [data, edge]
+    restart: unless-stopped
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.production
+    ports:
+      - "${HTTPS_BIND:-127.0.0.1}:${HTTPS_PORT:-8443}:8443"
+    volumes:
+      - type: bind
+        source: ${TLS_DIRECTORY:?Provide a directory with tls.crt and tls.key}
+        target: /etc/nginx/tls
+        read_only: true
+    depends_on:
+      backend:
+        condition: service_healthy
+        restart: true
+    healthcheck:
+      test: ["CMD", "wget", "--no-check-certificate", "--quiet", "--header", "Host: localhost", "-O", "-", "https://127.0.0.1:8443/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks: [edge]
+    restart: unless-stopped
+
+networks:
+  edge:
+  data:
+    internal: true
+volumes:
+  postgres_data:
+  rustfs_data:

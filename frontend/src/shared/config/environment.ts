@@ -7,7 +7,7 @@ if (!apiBaseUrl) {
 }
 
 export const environment = Object.freeze({
-  apiBaseUrl: resolveApiBaseUrl(
+  apiBaseUrl: apiBaseUrl === "same-origin" ? window.location.origin : resolveApiBaseUrl(
     apiBaseUrl,
     typeof window === "undefined" ? "" : window.location.hostname,
   ),
