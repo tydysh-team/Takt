@@ -65,7 +65,7 @@ Student-only. Список использует `GET /teachers`, search, loading
 - `ForbiddenPage` показывается `RoleGate`, когда роль не входит в allowed.
 - `NotFoundPage` обрабатывает неизвестный nested workspace route.
 - `HomePage` ждёт bootstrap и redirect-ит.
-- `PlaceholderPage` используется для раздела «Домашние задания» только как legacy-заглушка; основной сценарий ДЗ работает через `HomeworkPanel`.
+- Маршрут `/homework` загружает `HomeworkPage` и `HomeworkPanel` через динамический импорт.
 
 ## Различия ролей
 
