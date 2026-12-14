@@ -123,6 +123,7 @@ export const api = {
   teacherStudents: () => apiRequest<StudentRef[]>("/teachers/me/students"),
   searchLessons: (filters: LessonSearchFilters = {}) =>
     apiRequest<LessonReadDTO[]>("/lessons/search", { method: "POST", body: filters }),
+  nextLesson: () => apiRequest<LessonReadDTO | null>("/lessons/next"),
   personSchedule: (id: string, filters: { date_from: string; date_to: string }) =>
     apiRequest<PersonScheduleItem[]>(`/lessons/people/${id}/schedule`, { method: "POST", body: filters }),
   createLesson: (payload: LessonCreatePayload) =>

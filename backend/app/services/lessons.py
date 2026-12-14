@@ -453,6 +453,11 @@ class LessonService:
             date_to=filters.date_to,
         )
 
+    async def next_planned(self, user: User, *, now: datetime) -> LessonRecord | None:
+        if user.role not in (RoleCode.TEACHER, RoleCode.STUDENT):
+            raise ForbiddenError()
+        return await self._lessons.next_planned(self._access_scope(user), now=now)
+
     async def student_history(
         self,
         teacher: User,

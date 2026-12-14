@@ -16,7 +16,9 @@ import { ApiError } from "../api/client";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-function setup(role: "TEACHER" | "STUDENT", status: LessonReadDTO["status"] = "in_progress", timezone = "UTC", grouped = true, period?: ProgressPeriod) {
+function setup(role: "TEACHER" | "STUDENT", status: LessonReadDTO["status"] = "in_progress", timezone = "UTC", grouped = true, period?: ProgressPeriod,
+  fetchNext: () => Promise<LessonReadDTO | null> = () => Promise.resolve(null),
+) {
   const user: CurrentUser = { id: role === "TEACHER" ? "teacher" : "a", role, email: "viewer@example.com",
     first_name: "Viewer", last_name: "Example", middle_name: null };
   const currentDate = Temporal.Now.instant().toZonedDateTimeISO(timezone).toPlainDate();
@@ -39,6 +41,7 @@ function setup(role: "TEACHER" | "STUDENT", status: LessonReadDTO["status"] = "i
     lesson.participants = [];
   }
   vi.spyOn(api, "searchLessons").mockResolvedValue([lesson]);
+  vi.spyOn(api, "nextLesson").mockImplementation(fetchNext);
   vi.spyOn(api, "lesson").mockResolvedValue(role === "TEACHER" ? lesson : {
     ...lesson, participants: [
       { first_name: "Анна", last_name: "Петрова", is_self: true },
@@ -82,6 +85,25 @@ it.each(["TEACHER", "STUDENT"] as const)("renders one group card and role-specif
   await waitFor(() => { expect(container.querySelectorAll(".lesson-card")).toHaveLength(1); });
   expect(container.querySelector(".lesson-card")?.textContent).toContain(role === "TEACHER" ? "2 ученика" : "Групповое занятие");
   expect(container.querySelector(".lesson-card")?.textContent).not.toContain("Борис Иванов");
+});
+
+it("loads the next lesson separately and distinguishes loading, error, and empty states", async () => {
+  let fail: (error: Error) => void = () => { throw new Error("Missing request"); };
+  const pending = new Promise<LessonReadDTO | null>((_resolve, reject) => { fail = reject; });
+  const fetchNext = vi.fn<() => Promise<LessonReadDTO | null>>()
+    .mockReturnValueOnce(pending)
+    .mockResolvedValueOnce(null);
+  setup("STUDENT", "planned", "UTC", true, undefined, fetchNext);
+  await screen.findByText("Ближайшее занятие");
+  expect(screen.getByText("Загружаем…")).toBeTruthy();
+  await act(async () => { fail(new Error("Service unavailable")); });
+  await screen.findByText("Не удалось загрузить");
+  fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
+  expect(await screen.findByText("Нет занятий")).toBeTruthy();
+  expect(fetchNext).toHaveBeenCalledTimes(2);
+  expect(api.searchLessons).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    date_from: expect.any(String) as string, date_to: expect.any(String) as string,
+  }));
 });
 
 it("shows every blocking participant and keeps the group draft without confirmation", async () => {

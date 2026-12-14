@@ -230,7 +230,7 @@ export function SchedulePage({ viewedTeacher, viewedStudent }: SchedulePageProps
   });
   const nextLessonQuery = useQuery({
     queryKey: queryKeys.nextLesson,
-    queryFn: () => api.searchLessons(),
+    queryFn: api.nextLesson,
     enabled: Boolean(user && profile.data && !selectedPerson && !period),
     retry: false,
     staleTime: 30_000,
@@ -446,11 +446,11 @@ export function SchedulePage({ viewedTeacher, viewedStudent }: SchedulePageProps
       .flatMap((stack) => stack.lessons.map((lesson) => lesson.id)));
   }, [visibleLessons]);
 
-  const nextLesson = useMemo(() => (selectedPerson
+  const nextLesson = selectedPerson
     ? visibleItems
-    : scheduleCalendarItems(filterLessonsForSchedule(nextLessonQuery.data ?? [], user?.role, viewContext, user?.id)))
-    .filter((lesson) => scheduleItemStatus(lesson) === "planned")
-    .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at))[0] ?? null, [nextLessonQuery.data, user?.role, user?.id, viewContext, selectedPerson, visibleItems]);
+      .filter((lesson) => scheduleItemStatus(lesson) === "planned")
+      .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at))[0] ?? null
+    : nextLessonQuery.data ? { ...nextLessonQuery.data, type: "lesson" as const } : null;
   const calendarBounds = useMemo(() => {
     const starts = displayedItems.map((lesson) => {
       const local = Temporal.Instant.from(lesson.starts_at).toZonedDateTimeISO(timezone);

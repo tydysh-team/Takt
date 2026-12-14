@@ -80,6 +80,45 @@ async def count(context):
     return await context.session.scalar(select(func.count()).select_from(Lesson))
 
 
+async def test_next_planned_lesson_is_bounded_and_role_scoped(api_context):
+    teacher, token, students = await setup_group(api_context)
+    now = utc_now()
+    history = [
+        Lesson(
+            teacher_id=teacher.id,
+            title=title,
+            starts_at=starts_at,
+            duration_minutes=120,
+            participants=[LessonParticipant(student_id=students[0][0].id)],
+            cancelled_at=cancelled_at,
+        )
+        for title, starts_at, cancelled_at in (
+            ("Completed", now - timedelta(days=1), None),
+            ("Already started", now - timedelta(minutes=5), None),
+            ("Cancelled", now + timedelta(hours=5), now),
+        )
+    ]
+    api_context.session.add_all(history)
+    await api_context.session.commit()
+    first = await create(api_context, token, students[:2], now + timedelta(days=2))
+    later = await create(api_context, token, students[:2], now + timedelta(days=3))
+    assert first.status_code == later.status_code == 201
+    _, other_token, other_students = await setup_group(api_context)
+    foreign = await create(api_context, other_token, other_students, now + timedelta(days=1))
+    assert foreign.status_code == 201
+
+    path = "/api/v1/lessons/next"
+    for viewer in (token, students[0][1]):
+        result = await api_context.client.get(path, headers=auth(viewer))
+        assert result.status_code == 200
+        assert result.json()["id"] == first.json()["id"]
+        assert result.json()["status"] == "planned"
+    assert result.json()["participants"] == []
+    unrelated = await api_context.client.get(path, headers=auth(students[2][1]))
+    assert unrelated.status_code == 200
+    assert unrelated.json() is None
+
+
 async def test_create_group_and_legacy_individual(api_context):
     _, token, students = await setup_group(api_context)
     start = utc_now() + timedelta(days=30)
