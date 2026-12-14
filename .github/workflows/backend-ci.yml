@@ -31,9 +31,9 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-          cache-dependency-path: backend/pyproject.toml
+          cache-dependency-path: backend/constraints.txt
       - name: Install Backend dependencies
-        run: python -m pip install -e '.[dev]'
+        run: python -m pip install -c constraints.txt -e '.[dev]'
       - name: Ruff
         run: ruff check app tests alembic
       - name: mypy
@@ -76,9 +76,9 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-          cache-dependency-path: backend/pyproject.toml
+          cache-dependency-path: backend/constraints.txt
       - name: Install Backend dependencies
-        run: python -m pip install -e '.[dev]'
+        run: python -m pip install -c constraints.txt -e '.[dev]'
       - name: Migrate disposable test database
         run: alembic upgrade head
       - name: API and integration tests

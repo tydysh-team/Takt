@@ -8,13 +8,13 @@ WORKDIR /app
 
 RUN groupadd --system takt && useradd --system --gid takt --create-home takt
 
-COPY pyproject.toml ./
+COPY pyproject.toml constraints.txt ./
 COPY alembic.ini ./
 COPY app ./app
 COPY alembic ./alembic
 COPY scripts ./scripts
 
-RUN python -m pip install --no-cache-dir . \
+RUN python -m pip install --no-cache-dir -c constraints.txt . \
     && chmod +x /app/scripts/start.sh \
     && chown -R takt:takt /app
 
