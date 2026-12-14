@@ -52,19 +52,11 @@ function createWeekDays(now: string, offset: number, timezone: string) {
   }));
 }
 
-function timeToMinutes(time: string) {
-  const [hours = 0, minutes = 0] = time.split(":").map(Number);
-  return hours * 60 + minutes;
-}
-
 function safeDuration(value: unknown): number { return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 60; }
 
 const CALENDAR_MINUTE_PX = 1.7;
 const HOUR_HEIGHT = `${String(60 * CALENDAR_MINUTE_PX)}px` as const;
-function lessonGridPosition(time: string, durationMinutes: number, calendarStartMinutes: number) {
-  const [start] = time.split(" — ");
-  let startMinutes = timeToMinutes(start ?? "08:00");
-  if (startMinutes < calendarStartMinutes) startMinutes += 24 * 60;
+function lessonGridPosition(startMinutes: number, durationMinutes: number, calendarStartMinutes: number) {
   return {
     row: Math.max(2, Math.floor((startMinutes - calendarStartMinutes) / 60) + 2),
     offset: (startMinutes % 60) * CALENDAR_MINUTE_PX,
@@ -517,7 +509,8 @@ export function SchedulePage({ viewedTeacher, viewedStudent }: SchedulePageProps
     const primaryId = info.countedLessons[0]?.id ?? first.id;
     const duration = stackDurationMinutes(stack);
     const range = stackTimeRange(stack.lessons, timezone);
-    const position = lessonGridPosition(range, duration, calendarBounds.startMinutes);
+    const start = Temporal.Instant.fromEpochMilliseconds(stack.start).toZonedDateTimeISO(timezone);
+    const position = lessonGridPosition(start.hour * 60 + start.minute, duration, calendarBounds.startMinutes);
     const selected = !isGroup && selectedCalendarLessonId === first.id;
     const shortLesson = duration < 45;
     const openStack = () => {
@@ -644,7 +637,7 @@ export function SchedulePage({ viewedTeacher, viewedStudent }: SchedulePageProps
         <div><dt>Преподаватель</dt><dd>{personFullName(selectedCalendarLesson.teacher)}</dd></div>
         <div><dt>Название</dt><dd>{selectedCalendarLesson.title}</dd></div>
         {(selectedCalendarLesson.participant_count ?? 1) > 1 ? <div><dt>Длительность</dt><dd>{selectedCalendarLesson.duration_minutes} минут</dd></div> : null}
-        <div><dt>Время</dt><dd>{formatLessonDateTime(selectedCalendarLesson.starts_at, timezone)} — {formatLessonTime(selectedCalendarLesson.starts_at, selectedCalendarLesson.duration_minutes, timezone).split(" — ")[1]}</dd></div>
+        <div><dt>Время</dt><dd>{formatLessonDateTime(selectedCalendarLesson.starts_at, timezone, true)}, {formatLessonTime(selectedCalendarLesson.starts_at, selectedCalendarLesson.duration_minutes, timezone)}</dd></div>
         {selectedLessonHasConflict ? <div><dt>Расписание</dt><dd><span className="lesson-overlap-badge">Пересекается с другим занятием</span></dd></div> : null}
         <div><dt>Статус</dt><dd>{selectedStatus === null ? "Статус неизвестен" : statusLabels[selectedStatus]}</dd></div>
         {!isTeacher || (selectedCalendarLesson.participant_count ?? 1) === 1 ? <div><dt>Посещение</dt><dd>{lessonAttendanceLabel(selectedCalendarLesson)}</dd></div> : null}

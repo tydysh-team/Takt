@@ -96,7 +96,7 @@ it("loads the next lesson separately and distinguishes loading, error, and empty
   setup("STUDENT", "planned", "UTC", true, undefined, fetchNext);
   await screen.findByText("Ближайшее занятие");
   expect(screen.getByText("Загружаем…")).toBeTruthy();
-  await act(async () => { fail(new Error("Service unavailable")); });
+  act(() => { fail(new Error("Service unavailable")); });
   await screen.findByText("Не удалось загрузить");
   fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
   expect(await screen.findByText("Нет занятий")).toBeTruthy();
