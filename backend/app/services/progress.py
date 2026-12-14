@@ -6,7 +6,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import ConnectionNotFoundError, ForbiddenError
 from app.models.enums import RoleCode
 from app.models.user import User
-from app.repositories.homework_statistics import HomeworkStatisticsRepository
 from app.repositories.lessons import LessonRepository
 from app.repositories.review_statistics import ReviewStatisticsRepository
 from app.repositories.teacher_student_relations import TeacherStudentRelationRepository
@@ -20,7 +19,6 @@ class ProgressService:
     def __init__(self, session: AsyncSession) -> None:
         self._relations = TeacherStudentRelationRepository(session)
         self._lessons = LessonRepository(session)
-        self._homework = HomeworkStatisticsRepository(session)
         self._reviews = ReviewStatisticsRepository(session)
 
     async def for_teacher(
@@ -51,10 +49,7 @@ class ProgressService:
         attendance = calculate_lesson_history_aggregates(
             lesson_to_history_item(lesson, now, student_id) for lesson in lessons
         )
-        homework = await self._homework.count_for_student(
-            teacher_id, student_id, period.date_from, period.date_to
-        )
-        reviews = await self._reviews.for_student(
+        homework, reviews = await self._reviews.with_homework_for_student(
             teacher_id, student_id, period.date_from, period.date_to
         )
         return ProgressResponse(

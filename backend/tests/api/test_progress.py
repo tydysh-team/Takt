@@ -1,14 +1,17 @@
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
+from statistics import median
+from time import perf_counter
 from typing import Protocol
 from uuid import uuid4
 
 import httpx
 import pytest
+from conftest import require_test_database_url
 from sqlalchemy import event, select
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import get_settings
 from app.core.security import TokenService
@@ -26,6 +29,8 @@ from app.models.profile import Profile
 from app.models.role_profiles import StudentProfile, TeacherProfile
 from app.models.teacher_student_relation import TeacherStudentRelation
 from app.models.user import User
+from app.schemas.lessons import LessonHistoryRequest
+from app.services.progress import ProgressService
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.postgresql]
 
@@ -488,6 +493,163 @@ async def test_aggregate_failure_is_not_reported_as_zero(
             )
             assert response.status_code == 500
             assert "attendance" not in response.json()
+
+
+async def test_homework_and_review_summary_share_a_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = create_async_engine(require_test_database_url())
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    start = datetime(2026, 3, 28, 23, tzinfo=UTC)
+    end = start + timedelta(days=1)
+    teacher = User(
+        email=f"qa-progress-{uuid4().hex}@example.com",
+        role=RoleCode.TEACHER, password_hash="test-only", is_active=True,
+        teacher_profile=TeacherProfile(),
+    )
+    student = User(
+        email=f"qa-progress-{uuid4().hex}@example.com",
+        role=RoleCode.STUDENT, password_hash="test-only", is_active=True,
+        student_profile=StudentProfile(),
+    )
+    try:
+        async with sessions() as seed:
+            seed.add_all([teacher, student])
+            await seed.flush()
+            task = homework(teacher, student, start, end)
+            seed.add(task)
+            await seed.flush()
+            submission, review = attempt(
+                task, 1, start + timedelta(hours=1), ReviewDecision.ACCEPTED, Decimal("90")
+            )
+            assert review is not None
+            seed.add(submission)
+            await seed.commit()
+        async with sessions() as reader, sessions() as writer:
+            executed = reader.execute
+            committed = False
+
+            async def submit_after_homework_snapshot(statement, *args, **kwargs):
+                nonlocal committed
+                result = await executed(statement, *args, **kwargs)
+                if not committed and "FROM homework" in str(statement):
+                    writer.add(review)
+                    await writer.commit()
+                    committed = True
+                return result
+
+            monkeypatch.setattr(reader, "execute", submit_after_homework_snapshot)
+            request = LessonHistoryRequest(date_from=start, date_to=end)
+            progress = await ProgressService(reader).for_student(
+                student, request, now=end
+            )
+            assert committed
+            assert progress.homework.reviewed == progress.reviews.graded_homework == 0
+            next_read = await ProgressService(reader).for_student(student, request, now=end)
+            assert next_read.homework.reviewed == next_read.reviews.graded_homework == 1
+            assert next_read.reviews.average_grade == 90
+    finally:
+        await engine.dispose()
+
+
+async def test_progress_reference_cohort_and_query_count(api_context: ApiTestContext) -> None:
+    teacher, teacher_token = await actor(api_context, RoleCode.TEACHER)
+    student, student_token = await actor(api_context, RoleCode.STUDENT)
+    other, other_token = await actor(api_context, RoleCode.STUDENT)
+    await connect(api_context, teacher, student)
+    start = datetime(2026, 3, 28, 23, tzinfo=UTC)
+    end = start + timedelta(hours=23)
+    half_hour = timedelta(minutes=30)
+    group = lesson(teacher, student, start, attendance=AttendanceValue.PRESENT)
+    group.participants.append(
+        LessonParticipant(
+            student_id=other.id, attendance=AttendanceValue.ABSENT, attendance_updated_at=start,
+        )
+    )
+    api_context.session.add_all([
+        group,
+        lesson(teacher, student, start + half_hour, attendance=AttendanceValue.ABSENT),
+        lesson(teacher, student, start + 2 * half_hour),
+        lesson(teacher, student, start + 3 * half_hour, cancelled=True),
+        lesson(teacher, student, start - half_hour),
+        lesson(teacher, student, end),
+        homework(teacher, student, end, end + half_hour),
+    ])
+    await api_context.session.commit()
+    queries = 0
+
+    def track_selects(
+        _conn: Connection, _cursor: object, statement: str, *_args: object
+    ) -> None:
+        nonlocal queries
+        if statement.lstrip().upper().startswith("SELECT"):
+            queries += 1
+
+    connection = (await api_context.session.connection()).sync_connection
+    event.listen(connection, "before_cursor_execute", track_selects)
+    try:
+        measured: list[int] = []
+        for added in (2, 240):
+            tasks = [
+                homework(teacher, student, start + half_hour, end)
+                for _ in range(added)
+            ]
+            api_context.session.add_all(tasks)
+            await api_context.session.flush()
+            if added == 2:
+                for task, grade in zip(tasks, (Decimal("0"), Decimal("100")), strict=True):
+                    submission, review = attempt(
+                        task, 1, start + 3 * half_hour, ReviewDecision.ACCEPTED, grade
+                    )
+                    assert review is not None
+                    api_context.session.add_all([submission, review])
+            else:
+                api_context.session.add_all([
+                    lesson(teacher, student, start + half_hour)
+                    for _ in range(240)
+                ])
+            await api_context.session.commit()
+            samples = []
+            for _ in range(5):
+                queries = 0
+                t0 = perf_counter()
+                response = await api_context.client.get(
+                    STUDENT_PATH, headers=auth(student_token), params=period(start, end)
+                )
+                samples.append((perf_counter() - t0) * 1000)
+                assert response.status_code == 200
+                attendance = response.json()["attendance"]
+                assert attendance["total_lessons"] == (4 if added == 2 else 244)
+                assert attendance["attended_lessons"] == attendance["missed_lessons"] == 1
+                assert attendance["cancelled_lessons"] == 1
+                assert attendance["unmarked_lessons"] == (1 if added == 2 else 241)
+                assert attendance["attendance_rate"] == 50
+                assert response.json()["homework"]["assigned"] == (2 if added == 2 else 242)
+                assert response.json()["homework"]["reviewed"] == 2
+                assert response.json()["reviews"] == {"graded_homework": 2, "average_grade": 50}
+                measured.append(queries)
+            print(
+                f"Progress cohort added={added}: SELECTs={queries}, "
+                f"median={median(samples):.2f}ms, max={max(samples):.2f}ms, n={len(samples)}"
+            )
+        assert len(set(measured)) == 1
+    finally:
+        event.remove(connection, "before_cursor_execute", track_selects)
+
+    teacher_response = await api_context.client.get(
+        teacher_path(student), headers=auth(teacher_token), params=period(start, end)
+    )
+    assert teacher_response.status_code == 200
+    assert teacher_response.json() == response.json()
+    other_response = await api_context.client.get(
+        STUDENT_PATH, headers=auth(other_token), params=period(start, end)
+    )
+    assert other_response.status_code == 200
+    other_data = other_response.json()
+    assert other_data["attendance"]["total_lessons"] == 1
+    assert other_data["attendance"]["missed_lessons"] == 1
+    assert other_data["homework"]["assigned"] == 0
+    assert other_data["reviews"] == {"graded_homework": 0, "average_grade": None}
 
 
 async def test_openapi_progress_contracts() -> None:
