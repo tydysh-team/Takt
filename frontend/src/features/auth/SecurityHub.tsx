@@ -32,7 +32,7 @@ export function SecurityHub() {
   };
 
   return <div className="security-hub">
-    <div className="security-hub__item" style={{ cursor: "default" }}>
+    <div className="security-hub__item security-hub__item--email">
       <span className="security-hub__icon" aria-hidden="true">✉</span>
       <span className="security-hub__copy"><strong>Электронная почта</strong><small>{user?.email}</small>
         <span className="security-hub__status">{user?.email_verified_at ? "Подтверждена" : "Не подтверждена"}</span>
