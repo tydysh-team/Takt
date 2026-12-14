@@ -68,7 +68,7 @@ Seed разрешён только при `APP_ENV=development`, идемпот�
 ```powershell
 cd backend
 python -m venv .venv
-.\.venv\Scripts\python -m pip install -e ".[dev]"
+.\.venv\Scripts\python -m pip install -c constraints.txt -e ".[dev]"
 ```
 
 Linux/macOS: используйте `.venv/bin/python`.
@@ -137,7 +137,7 @@ npm test
 npm run build
 ```
 
-Подробнее: [testing-and-quality.md](testing-and-quality.md).
+Подробнее: [правила приёмки](general/acceptance-process.md).
 
 ## 8. Stop
 
