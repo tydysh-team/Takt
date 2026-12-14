@@ -188,6 +188,23 @@ it.each([false, true])("notifies only after the create request succeeds, grouped
   });
 });
 
+it.each(["29.03.2026", "25.10.2026"])("keeps the series form usable for a DST transition on %s", async (date) => {
+  setup("TEACHER", "planned", "Europe/Berlin");
+  const create = vi.spyOn(api, "createLessonSeries");
+  fireEvent.click(await screen.findByRole("button", { name: /Создать занятие/ }));
+  fireEvent.change(screen.getByLabelText("Ученик"), { target: { value: "a" } });
+  fireEvent.change(screen.getByLabelText("Название"), { target: { value: "Серия" } });
+  fireEvent.change(screen.getByLabelText("Дата"), { target: { value: date } });
+  fireEvent.change(screen.getByLabelText("Время"), { target: { value: "02:30" } });
+  fireEvent.click(screen.getByLabelText("Повторять каждую неделю"));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Создать занятие" }));
+  expect(screen.getByText(/Это время не существует или неоднозначно/)).toBeTruthy();
+  expect(create).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("Время"), { target: { value: "13:15" } });
+  expect(screen.getByText(/Каждую неделю, 2 занятия/)).toBeTruthy();
+  expect(screen.queryByText(/Это время не существует или неоднозначно/)).toBeNull();
+});
+
 it("uses a separate success toast for a weekly series", async () => {
   const { lesson } = setup("TEACHER");
   const response = createdLesson(lesson);
