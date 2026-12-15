@@ -23,7 +23,9 @@ class Settings(BaseSettings):
 
     database_url: str
     test_database_url: str | None = None
+    database_tls_ca_file: str | None = None
     s3_endpoint_url: str = "http://rustfs:9000"
+    s3_ca_bundle: str | None = None
     s3_bucket: str = "takt-homework"
     s3_region: str = "us-east-1"
     s3_access_key: SecretStr | None = None
@@ -38,6 +40,7 @@ class Settings(BaseSettings):
     smtp_timeout_seconds: int = Field(default=10, ge=1, le=60)
     smtp_from_address: str = "no-reply@takt.local"
     smtp_from_name: str = "Takt"
+    security_alert_recipient: str = ""
     frontend_public_url: AnyHttpUrl = "http://localhost:5173"  # type: ignore[assignment]
 
     cors_origins: list[AnyHttpUrl] = Field(default_factory=list)
@@ -122,6 +125,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def reject_placeholder_production_secrets(self) -> "Settings":
+        if self.s3_ca_bundle and not self.s3_endpoint_url.startswith("https://"):
+            raise ValueError("An S3 CA bundle requires an HTTPS endpoint")
         if self.smtp_ssl and self.smtp_starttls:
             raise ValueError("SMTP_SSL and SMTP_STARTTLS cannot both be enabled")
         smtp_password_set = bool(self.smtp_password.get_secret_value())

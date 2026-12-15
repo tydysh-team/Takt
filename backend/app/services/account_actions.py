@@ -15,6 +15,7 @@ from app.core.exceptions import (
     CurrentPasswordInvalidError,
 )
 from app.core.security import PasswordService, utc_now
+from app.core.security_events import identify
 from app.models.account_action_token import AccountActionToken
 from app.models.enums import RoleCode
 from app.repositories.users import UserRepository
@@ -121,6 +122,7 @@ class AccountActionService:
                 or token.email_snapshot != user.email
             ):
                 raise AccountActionInvalidError()
+            identify(actor=user.id)
             if purpose == "email_verification":
                 if (
                     user_id != user.id or current_password is None

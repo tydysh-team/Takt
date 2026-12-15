@@ -61,6 +61,7 @@ class AccessTokenClaims:
     user_id: UUID
     role: RoleCode
     token_id: UUID
+    family_id: UUID
     auth_version: int
 
 
@@ -78,6 +79,7 @@ class TokenService:
         *,
         user_id: UUID,
         role: RoleCode,
+        family_id: UUID,
         auth_version: int = 0,
         now: datetime | None = None,
     ) -> AccessToken:
@@ -89,6 +91,7 @@ class TokenService:
             "role": role.value,
             "type": "access",
             "jti": str(token_id),
+            "sid": str(family_id),
             "ver": auth_version,
             "iat": issued_at,
             "exp": expires_at,
@@ -106,7 +109,11 @@ class TokenService:
                 algorithms=[self._algorithm],
                 audience=self._audience,
                 issuer=self._issuer,
-                options={"require": ["sub", "role", "type", "jti", "iat", "exp", "iss", "aud"]},
+                options={
+                    "require": [
+                        "sub", "role", "type", "jti", "sid", "ver", "iat", "exp", "iss", "aud",
+                    ],
+                },
             )
             if claims.get("type") != "access":
                 raise AuthenticationRequiredError()
@@ -116,13 +123,15 @@ class TokenService:
                 raise AuthenticationRequiredError()
             role = RoleCode(raw_role)
             token_id = UUID(str(claims["jti"]))
-            auth_version = claims.get("ver", 0)
+            family_id = UUID(str(claims["sid"]))
+            auth_version = claims["ver"]
             if not isinstance(auth_version, int) or auth_version < 0:
                 raise AuthenticationRequiredError()
         except (InvalidTokenError, KeyError, TypeError, ValueError) as exc:
             raise AuthenticationRequiredError() from exc
         return AccessTokenClaims(
-            user_id=user_id, role=role, token_id=token_id, auth_version=auth_version
+            user_id=user_id, role=role, token_id=token_id, family_id=family_id,
+            auth_version=auth_version,
         )
 
     @staticmethod

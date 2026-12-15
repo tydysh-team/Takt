@@ -26,6 +26,7 @@ from app.core.exceptions import (
     MfaSetupExpiredError,
 )
 from app.core.security import PasswordService, utc_now
+from app.core.security_events import set_reason
 from app.models.enums import RoleCode
 from app.models.mfa import MfaBackupCode, MfaChallenge, UserTotp
 from app.models.user import User
@@ -281,6 +282,7 @@ class MfaService:
         if backup is None:
             return False
         backup.consumed_at = now
+        set_reason("recovery_code")
         return True
 
     @staticmethod

@@ -18,6 +18,7 @@ from app.core.config import Settings, get_settings
 from app.core.exceptions import RateLimitExceededError
 from app.core.rate_limit import RateLimiter, RateLimitKeyFactory, RateLimitRule
 from app.core.security import PasswordService, TokenService
+from app.core.security_events import identify
 from app.db.session import get_db_session, session_factory
 from app.models.enums import RoleCode
 from app.models.user import User
@@ -167,6 +168,7 @@ async def request_reset(
     limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
 ) -> dict[str, str]:
     email = str(payload.email).strip().lower()
+    identify(actor=email)
     cooldown = await _limit(request, settings, limiter, "password-reset", email)
     response.headers["X-Resend-After"] = str(cooldown)
     background.add_task(_reset_email, email, settings)

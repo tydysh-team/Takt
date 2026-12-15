@@ -304,8 +304,8 @@ async def refresh(
 @router.post(
     "/logout",
     status_code=status.HTTP_204_NO_CONTENT,
-    summary="Revoke the current refresh session",
-    description="Revokes the server-side refresh session and clears both auth cookies.",
+    summary="Revoke the current logical session",
+    description="Revokes access and refresh credentials for this session and clears auth cookies.",
     responses={403: {"model": ErrorResponse, "description": "CSRF validation failed"}},
 )
 async def logout(

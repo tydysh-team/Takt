@@ -19,7 +19,8 @@ from app.core.rate_limit import (
     RateLimitKeyFactory,
     RateLimitResult,
 )
-from app.core.security import PasswordService, TokenService
+from app.core.security import PasswordService, TokenService, utc_now
+from app.core.security_events import identify
 from app.db.session import get_db_session
 from app.models.enums import RoleCode
 from app.models.user import User
@@ -115,7 +116,10 @@ async def get_current_user(
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise AuthenticationRequiredError()
     claims = tokens.decode_access_token(credentials.credentials)
-    user = await UserRepository(session).get_by_id(claims.user_id)
+    identify(actor=claims.user_id, session=claims.family_id)
+    user = await UserRepository(session).get_by_active_session(
+        claims.user_id, claims.family_id, utc_now()
+    )
     if user is None or user.role != claims.role or user.auth_version != claims.auth_version:
         raise AuthenticationRequiredError()
     return user

@@ -9,6 +9,7 @@ from email.utils import formataddr
 from html import escape
 
 from app.core.config import Settings
+from app.core.security_events import security_event
 
 logger = logging.getLogger(__name__)
 
@@ -85,3 +86,4 @@ async def send_safely(service: EmailService, *args: str) -> None:
         await service.send(*args)
     except (OSError, smtplib.SMTPException, ValueError):
         logger.warning("Email delivery failed")
+        security_event("smtp_delivery_failed", "smtp", "failure", "transport_error")

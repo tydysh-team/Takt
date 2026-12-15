@@ -18,6 +18,7 @@ from app.core.config import Settings, get_settings
 from app.core.exceptions import MfaConfigurationError
 from app.core.rate_limit import RateLimitKeyFactory, RateLimitRule
 from app.core.security import PasswordService, utc_now
+from app.core.security_events import identify, security_event, set_admin_action
 from app.core.timezones import validate_timezone
 from app.db.session import engine, session_factory
 from app.models.admin_session import AdminSession
@@ -65,6 +66,7 @@ class AdminAuthentication(AuthenticationBackend):
     async def login(self, request: Request) -> bool:
         form = await request.form()
         email = str(form.get("username", "")).strip().lower()
+        identify(actor=email)
         password = str(form.get("password", ""))
         code = str(form.get("code", "")).strip()
         settings = self._settings
@@ -90,11 +92,14 @@ class AdminAuthentication(AuthenticationBackend):
                 or not user.is_active
             ):
                 return False
+            identify(actor=user.id)
             mfa = MfaService(session, settings, self._passwords)
             try:
                 if not await mfa.verify_admin_factor(user, code):
+                    security_event("mfa_verification", "admin", "denied", "invalid_factor")
                     return False
             except MfaConfigurationError:
+                security_event("mfa_verification", "admin", "failure", "factor_unavailable")
                 return False
             if self._passwords.needs_rehash(user.password_hash):
                 user.password_hash = self._passwords.hash(password)
@@ -116,6 +121,8 @@ class AdminAuthentication(AuthenticationBackend):
             await session.commit()
             request.session.clear()
             request.session["admin_token"] = raw
+            identify(session=_session_digest(raw))
+            security_event("mfa_verification", "admin", "success", "factor_verified")
             return True
 
     async def logout(self, request: Request) -> bool:
@@ -149,6 +156,8 @@ class AdminAuthentication(AuthenticationBackend):
                 )
             )
             authenticated = user is not None
+            if user is not None:
+                identify(actor=user.id, session=_session_digest(raw))
         if not authenticated:
             request.session.clear()
         return authenticated
@@ -188,6 +197,12 @@ class UserAdmin(ModelView, model=User):
     ]
     column_details_list = column_list
     form_columns = [User.email, User.is_active]
+
+    async def after_model_change(
+        self, data: dict[str, Any], model: User, is_created: bool, request: Request
+    ) -> None:
+        if data.get("is_active") is False:
+            set_admin_action("admin_deactivated_account")
 
 
 class ProfileAdmin(ModelView, model=Profile):

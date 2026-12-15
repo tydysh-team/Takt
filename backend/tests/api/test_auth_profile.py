@@ -344,6 +344,26 @@ async def test_logout_revokes_refresh_session(api_context: ApiTestContext) -> No
     assert refresh_session.revoked_at is not None
 
 
+async def test_logout_revokes_access_for_current_family_only(api_context: ApiTestContext) -> None:
+    email, _ = await register_user(api_context)
+    other_device = (await login_user(api_context, email)).json()["access_token"]
+    current = (await login_user(api_context, email)).json()["access_token"]
+    response = await api_context.client.post(
+        "/api/v1/auth/logout",
+        headers={"X-CSRF-Token": cookie_value(api_context, "takt_csrf")},
+    )
+    assert response.status_code == 204
+
+    async def current_user(access: str) -> int:
+        response = await api_context.client.get(
+            "/api/v1/me", headers={"Authorization": f"Bearer {access}"}
+        )
+        return response.status_code
+
+    assert await current_user(current) == 401
+    assert await current_user(other_device) == 200
+
+
 async def test_get_profile_succeeds(api_context: ApiTestContext) -> None:
     email, access_token = await authenticated_context(api_context)
     response = await api_context.client.get(
@@ -471,7 +491,7 @@ async def test_invalid_and_expired_access_tokens_are_rejected(
     user = await UserRepository(api_context.session).get_by_email(email)
     assert user is not None
     expired = TokenService(get_settings()).create_access_token(
-        user_id=user.id, role=user.role, now=utc_now() - timedelta(days=2)
+        user_id=user.id, role=user.role, family_id=uuid4(), now=utc_now() - timedelta(days=2)
     )
     response = await api_context.client.get(
         "/api/v1/me", headers={"Authorization": f"Bearer {expired.value}"}

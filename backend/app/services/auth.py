@@ -15,6 +15,7 @@ from app.core.exceptions import (
     RefreshReplayError,
 )
 from app.core.security import AccessToken, PasswordService, TokenService, utc_now
+from app.core.security_events import identify, security_event, set_reason
 from app.models.enums import RoleCode
 from app.models.profile import Profile
 from app.models.refresh_session import RefreshSession
@@ -99,12 +100,14 @@ class AuthService:
 
     async def login(self, payload: LoginRequest) -> LoginResult | MfaChallengeResult:
         email = str(payload.email).strip().lower()
+        identify(actor=email)
         raw_password = payload.password.get_secret_value()
         try:
             user = await self._users.get_by_email(email, for_update=True)
             if user is None:
                 self._passwords.verify_dummy(raw_password)
                 raise InvalidCredentialsError()
+            identify(actor=user.id)
             if not self._passwords.verify(user.password_hash, raw_password):
                 raise InvalidCredentialsError()
             if not user.is_active:
@@ -116,6 +119,7 @@ class AuthService:
             result: LoginResult | MfaChallengeResult
             if await self.mfa.is_enabled(user.id):
                 result = self.mfa.create_challenge(user.id)
+                set_reason("mfa_required")
             else:
                 result = self._new_login_result(user)
             await self._session.commit()
@@ -130,6 +134,7 @@ class AuthService:
     async def verify_mfa_login(self, challenge: str, code: str) -> LoginResult:
         try:
             user = await self.mfa.verify_challenge(challenge, code)
+            identify(actor=user.id)
             result = self._new_login_result(user)
             await self._session.commit()
             return result
@@ -158,6 +163,7 @@ class AuthService:
             if refresh_session is None:
                 raise AuthenticationRequiredError()
 
+            identify(actor=refresh_session.user_id, session=refresh_session.family_id)
             now = utc_now()
             if refresh_session.revoked_at is not None:
                 await self._refresh_sessions.revoke_family(refresh_session.family_id, now)
@@ -183,6 +189,8 @@ class AuthService:
             raise
 
         if failure is not None:
+            if isinstance(failure, RefreshReplayError):
+                security_event("session_replay_revoked", "auth", "denied", "invalid_rotation")
             raise failure
         if result is None:
             raise AuthenticationRequiredError()
@@ -194,13 +202,13 @@ class AuthService:
         token_hash = self._tokens.digest_refresh_token(raw_refresh_token)
         now = utc_now()
         try:
-            refresh_session = await self._refresh_sessions.get_by_token_hash(
-                token_hash,
-                for_update=True,
-            )
-            if refresh_session is not None and refresh_session.revoked_at is None:
-                refresh_session.revoked_at = now
-                refresh_session.last_used_at = now
+            refresh_session = await self._refresh_sessions.get_by_token_hash(token_hash)
+            if refresh_session is not None:
+                identify(actor=refresh_session.user_id, session=refresh_session.family_id)
+                # Match refresh's user-first lock order. A rotation in flight can
+                # finish, but it must not escape revocation of this family.
+                await self._users.get_by_id(refresh_session.user_id, for_update=True)
+                await self._refresh_sessions.revoke_family(refresh_session.family_id, now)
             await self._session.commit()
         except Exception:
             await self._session.rollback()
@@ -235,6 +243,7 @@ class AuthService:
     ) -> LoginResult:
         current_time = now or utc_now()
         session_family_id = family_id or uuid4()
+        identify(actor=user.id, session=session_family_id)
         raw_refresh_token = self._tokens.generate_refresh_token()
         refresh_session = RefreshSession(
             user_id=user.id,
@@ -249,6 +258,7 @@ class AuthService:
             access_token=self._tokens.create_access_token(
                 user_id=user.id,
                 role=user.role,
+                family_id=session_family_id,
                 auth_version=user.auth_version,
                 now=current_time,
             ),

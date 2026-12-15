@@ -1,5 +1,6 @@
+from asyncio import CancelledError, create_task
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -16,26 +17,37 @@ from app.core.middleware import (
     HomeworkBodyLimitMiddleware,
     SecurityHeadersMiddleware,
 )
+from app.core.security_events import SecurityEventsMiddleware
 from app.db.session import engine
 from app.schemas.error import ErrorResponse
+from app.services.security_alerts import SecurityAlerts
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    yield
-    await engine.dispose()
+async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+    worker = create_task(application.state.security_alerts.deliver())
+    try:
+        yield
+    finally:
+        worker.cancel()
+        with suppress(CancelledError):
+            await worker
+        await engine.dispose()
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     resolved_settings = settings or get_settings()
-    configure_logging(resolved_settings.log_level)
+    configure_logging(
+        resolved_settings.log_level, production=resolved_settings.app_env == "production"
+    )
 
+    expose_api_docs = resolved_settings.app_env != "production"
     application = FastAPI(
         title=resolved_settings.app_name,
         version="0.1.0",
-        docs_url="/api/docs",
-        redoc_url="/api/redoc",
-        openapi_url="/api/openapi.json",
+        docs_url="/api/docs" if expose_api_docs else None,
+        redoc_url="/api/redoc" if expose_api_docs else None,
+        openapi_url="/api/openapi.json" if expose_api_docs else None,
         responses={
             400: {"model": ErrorResponse, "description": "Invalid request semantics"},
             401: {"model": ErrorResponse, "description": "Authentication required"},
@@ -71,6 +83,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         enable_hsts=resolved_settings.enable_hsts,
     )
 
+    alerts = SecurityAlerts(resolved_settings)
+    application.state.security_alerts = alerts
+    application.add_middleware(
+        SecurityEventsMiddleware,
+        api_prefix=resolved_settings.api_v1_prefix,
+        key=resolved_settings.rate_limit_hmac_key.get_secret_value().encode(),
+        alert=alerts.enqueue,
+    )
     register_exception_handlers(application)
     application.include_router(health_router)
     application.include_router(api_router, prefix=resolved_settings.api_v1_prefix)

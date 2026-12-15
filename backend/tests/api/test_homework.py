@@ -8,14 +8,13 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from conftest import require_test_database_url, session_token
 from fastapi import UploadFile
 from sqlalchemy import delete, func, select
-from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.api.routes.homework import get_homework_storage
-from app.core.config import get_settings
-from app.core.security import TokenService, utc_now
+from app.core.security import utc_now
 from app.db.session import session_factory
 from app.main import app
 from app.models.enums import RelationStatus, RoleCode
@@ -510,10 +509,8 @@ async def test_review_revision_resubmit_history_and_access(api_context: ApiTestC
     other_student.student_profile = StudentProfile()
     api_context.session.add(other_student)
     await api_context.session.commit()
-    other_student_token = (
-        TokenService(get_settings())
-        .create_access_token(user_id=other_student_id, role=RoleCode.STUDENT)
-        .value
+    other_student_token = await session_token(
+        api_context.session, other_student_id, RoleCode.STUDENT
     )
     await connect(api_context, teacher_token, student_token)
     assignment = await api_context.client.post(
@@ -632,10 +629,7 @@ async def test_review_revision_resubmit_history_and_access(api_context: ApiTestC
 
 
 async def test_concurrent_submission_requests_create_one_attempt() -> None:
-    settings = get_settings()
-    assert make_url(settings.database_url).database == "takt_test"
-    assert settings.test_database_url is not None
-    assert make_url(settings.test_database_url).database == "takt_test"
+    require_test_database_url()
     teacher_id, student_id, homework_id, key = uuid4(), uuid4(), uuid4(), uuid4()
     teacher = User(
         id=teacher_id,
@@ -671,12 +665,7 @@ async def test_concurrent_submission_requests_create_one_attempt() -> None:
                     request_fingerprint="0" * 64,
                 )
             )
-            await session.commit()
-        token = (
-            TokenService(settings)
-            .create_access_token(user_id=student_id, role=RoleCode.STUDENT)
-            .value
-        )
+            token = await session_token(session, student_id, RoleCode.STUDENT)
         path = f"/api/v1/homework/{homework_id}/submissions"
         barrier = asyncio.Barrier(2)
         async with (
@@ -719,10 +708,7 @@ async def test_concurrent_submission_requests_create_one_attempt() -> None:
 
 
 async def test_concurrent_review_requests_apply_one_decision() -> None:
-    settings = get_settings()
-    assert settings.test_database_url is not None
-    assert make_url(settings.test_database_url).database == "takt_test"
-    review_engine = create_async_engine(settings.test_database_url, pool_pre_ping=True)
+    review_engine = create_async_engine(require_test_database_url(), pool_pre_ping=True)
     review_sessions = async_sessionmaker(review_engine, expire_on_commit=False, autoflush=False)
     teacher_id, student_id, homework_id, submission_id = uuid4(), uuid4(), uuid4(), uuid4()
     teacher = User(

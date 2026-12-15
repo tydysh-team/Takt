@@ -1,6 +1,8 @@
 import os
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from datetime import timedelta
+from uuid import UUID, uuid4
 
 os.environ.setdefault(
     "DATABASE_URL",
@@ -46,15 +48,32 @@ from app.admin import admin_authentication  # noqa: E402
 from app.api.dependencies.auth import get_rate_limiter  # noqa: E402
 from app.core.config import get_settings  # noqa: E402
 from app.core.rate_limit import InMemoryRateLimiter  # noqa: E402
+from app.core.security import TokenService, utc_now  # noqa: E402
 from app.db.session import get_db_session  # noqa: E402
 from app.db.session import session_factory as application_session_factory  # noqa: E402
 from app.main import app  # noqa: E402
+from app.models.enums import RoleCode  # noqa: E402
+from app.models.refresh_session import RefreshSession  # noqa: E402
 
 
 @dataclass(slots=True)
 class ApiTestContext:
     client: httpx.AsyncClient
     session: AsyncSession
+
+
+async def session_token(session: AsyncSession, user_id: UUID, role: RoleCode) -> str:
+    """Issue a test credential backed by an actual logical session."""
+    now = utc_now()
+    tokens = TokenService(get_settings())
+    family_id = uuid4()
+    session.add(RefreshSession(
+        user_id=user_id, family_id=family_id,
+        token_hash=tokens.digest_refresh_token(tokens.generate_refresh_token()),
+        created_at=now, last_used_at=now, expires_at=now + timedelta(days=1),
+    ))
+    await session.commit()
+    return tokens.create_access_token(user_id=user_id, role=role, family_id=family_id).value
 
 
 def require_test_database_url() -> str:

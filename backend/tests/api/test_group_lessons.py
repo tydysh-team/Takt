@@ -4,11 +4,10 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
-from conftest import ApiTestContext
+from conftest import ApiTestContext, session_token
 from sqlalchemy import event, func, select
 
-from app.core.config import get_settings
-from app.core.security import TokenService, utc_now
+from app.core.security import utc_now
 from app.models.enums import AttendanceValue, RelationStatus, RoleCode
 from app.models.lesson import Lesson, LessonParticipant
 from app.models.profile import Profile
@@ -33,7 +32,7 @@ async def actor(context: ApiTestContext, role: RoleCode) -> tuple[User, str]:
         user.student_profile = StudentProfile()
     context.session.add(user)
     await context.session.commit()
-    token = TokenService(get_settings()).create_access_token(user_id=user.id, role=role).value
+    token = await session_token(context.session, user.id, role)
     context.session.expunge(user)
     return user, token
 
