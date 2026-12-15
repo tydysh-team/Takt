@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { ApiError, apiRequest } from "../../api/client";
+import { ApiError, apiRequest, withAuthCookieLock } from "../../api/client";
 import type {
   AccessTokenResponse,
   CurrentUser,
@@ -61,12 +61,12 @@ export const authApi = {
       retryAfterRefresh: false,
     }),
   logout: () =>
-    apiRequest<undefined>("/auth/logout", {
+    withAuthCookieLock(() => apiRequest<undefined>("/auth/logout", {
       method: "POST",
       authenticated: false,
       retryAfterRefresh: false,
       csrf: true,
-    }),
+    })),
   changePassword: (payload: { current_password: string; new_password: string }) =>
     apiRequest<undefined>("/auth/change-password", {
       method: "POST",

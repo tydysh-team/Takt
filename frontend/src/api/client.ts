@@ -153,17 +153,23 @@ async function execute<T>(path: string, options: RequestOptions): Promise<T> {
   return (await response.json()) as T;
 }
 
+export function withAuthCookieLock<T>(task: () => Promise<T>): Promise<T> {
+  const name = "takt:auth-cookies:" + environment.apiBaseUrl;
+  const locks = typeof navigator === "undefined" ? undefined : (navigator as Partial<Navigator>).locks;
+  return locks ? locks.request(name, task) : task();
+}
+
 export async function refreshAccessToken(): Promise<string> {
   if (refreshRequest) return refreshRequest;
 
   const generationAtStart = tokenGeneration;
 
-  refreshRequest = execute<AccessTokenResponse>("/auth/refresh", {
+  refreshRequest = withAuthCookieLock(() => execute<AccessTokenResponse>("/auth/refresh", {
     method: "POST",
     authenticated: false,
     retryAfterRefresh: false,
     csrf: true,
-  })
+  }))
     .then((response) => {
       if (generationAtStart === tokenGeneration) setAccessToken(response.access_token);
       return response.access_token;

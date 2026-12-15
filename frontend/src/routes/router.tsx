@@ -13,6 +13,7 @@ import { TeachersPage } from "../pages/TeachersPage";
 import { LoadingState } from "../components/ui/Feedback";
 import { RoleGate, SessionGate } from "./guards";
 import { LegacyTeacherProfileRedirect } from "./LegacyTeacherProfileRedirect";
+import { RouteFailure } from "./RouteFailure";
 
 export const router = createBrowserRouter([
   {
@@ -31,6 +32,7 @@ export const router = createBrowserRouter([
   },
   {
     element: <SessionGate />,
+    errorElement: <RouteFailure />,
     hydrateFallbackElement: <LoadingState label="Загружаем страницу…" />,
     children: [
       { element: <AppShell />,
