@@ -86,11 +86,16 @@ async def test_admin_requires_mfa_origin_and_server_side_logout(
     user = await make_user(api_context, RoleCode.ADMIN)
     client = api_context.client
     assert (await client.get("/admin/")).status_code == 302
+    login_page = await client.get("/admin/login")
+    assert login_page.headers["referrer-policy"] == "same-origin"
+    assert (await client.get("/health")).headers["referrer-policy"] == "no-referrer"
     unconfigured = await admin_login(api_context, user, "000000")
     assert unconfigured.status_code == 400
     totp = await enroll(api_context, user)
     body = {"username": user.email, "password": PASSWORD, "code": totp.now()}
     assert (await client.post("/admin/login", data=body)).status_code == 403
+    opaque_origin = await client.post("/admin/login", headers={"Origin": "null"}, data=body)
+    assert opaque_origin.status_code == 403
     assert (await client.post(
         "/admin/login", headers={"Origin": "http://untrusted.invalid"}, data=body,
     )).status_code == 403

@@ -142,17 +142,17 @@ class SecurityHeadersMiddleware:
             await self.app(scope, receive, send)
             return
 
+        path = scope["path"].removeprefix(scope.get("root_path", ""))
+        is_admin = path == "/admin" or path.startswith("/admin/")
+
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
                 headers["X-Content-Type-Options"] = "nosniff"
                 headers["X-Frame-Options"] = "DENY"
-                headers["Referrer-Policy"] = "no-referrer"
-                path = scope.get("path", "")
-                if isinstance(path, str) and (
-                    path.startswith(("/api/v1/auth/", "/admin/"))
-                    or path in {"/api/v1/me", "/admin"}
-                ):
+                # Browser form navigation needs a same-origin source for AdminOriginMiddleware.
+                headers["Referrer-Policy"] = "same-origin" if is_admin else "no-referrer"
+                if is_admin or path.startswith("/api/v1/auth/") or path == "/api/v1/me":
                     headers["Cache-Control"] = "no-store"
                 headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
                 if self.enable_hsts:
