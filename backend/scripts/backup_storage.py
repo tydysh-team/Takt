@@ -107,6 +107,7 @@ def main() -> None:
         parser.error("Confirm the isolated destination with --target-bucket")
     client = boto3.client(
         "s3", endpoint_url=settings.s3_endpoint_url, region_name=settings.s3_region,
+        verify=settings.s3_ca_bundle or True,
         aws_access_key_id=settings.s3_access_key.get_secret_value(),
         aws_secret_access_key=settings.s3_secret_key.get_secret_value(),
         config=Config(s3={"addressing_style": "path"}),

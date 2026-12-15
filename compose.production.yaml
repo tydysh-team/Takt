@@ -4,9 +4,10 @@ x-release-backend: &release-backend
   image: ${COMPOSE_PROJECT_NAME:-takt-release}-backend:local
   build:
     context: ./backend
-  environment:
+    args:
+      TAKT_SOURCE_SHA: ${TAKT_SOURCE_SHA:?Set the clean source commit SHA}
+  environment: &release-environment
     APP_ENV: production
-    DATABASE_URL: ${DATABASE_URL:?Configure the isolated release database URL}
     LOG_LEVEL: ${LOG_LEVEL:-INFO}
     FRONTEND_PUBLIC_URL: ${PUBLIC_ORIGIN:?Set the exact public HTTPS origin}
     CORS_ORIGINS: '["${PUBLIC_ORIGIN:?Set the exact public HTTPS origin}"]'
@@ -32,6 +33,7 @@ x-release-backend: &release-backend
     SMTP_USERNAME: ${SMTP_USERNAME:-}
     SMTP_PASSWORD: ${SMTP_PASSWORD:-}
     SMTP_FROM_ADDRESS: ${SMTP_FROM_ADDRESS:?Set a sender address}
+    SECURITY_ALERT_RECIPIENT: ${SECURITY_ALERT_RECIPIENT:-}
 
 services:
   postgres:
@@ -50,7 +52,7 @@ services:
     networks: [data]
     restart: unless-stopped
   rustfs_permissions:
-    image: alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
+    image: alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
     user: root
     volumes:
       - rustfs_data:/data
@@ -76,17 +78,52 @@ services:
         condition: service_completed_successfully
     networks: [data]
     restart: unless-stopped
-  migrate:
-    <<: *release-backend
-    command: ["alembic", "upgrade", "head"]
+  postgres_roles:
+    image: postgres:17-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
+    environment:
+      PGHOST: postgres
+      PGDATABASE: ${POSTGRES_DB:?Set the release database name}
+      PGUSER: ${POSTGRES_USER:?Set the release bootstrap user}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set a release bootstrap password}
+      POSTGRES_MIGRATOR_PASSWORD: ${POSTGRES_MIGRATOR_PASSWORD:?Set a separate migrator password}
+      POSTGRES_RUNTIME_PASSWORD: ${POSTGRES_RUNTIME_PASSWORD:?Set a separate runtime password}
+    volumes:
+      - ./deploy/provision-postgres-roles.sql:/provision.sql:ro
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        for password in "$$POSTGRES_MIGRATOR_PASSWORD" "$$POSTGRES_RUNTIME_PASSWORD"; do
+          case "$$password" in *[!A-Za-z0-9_-]*) echo 'Use URL-safe role passwords' >&2; exit 1 ;; esac
+          [ "$${#password}" -ge 24 ] || { echo 'Role passwords must contain at least 24 characters' >&2; exit 1; }
+        done
+        [ "$$POSTGRES_MIGRATOR_PASSWORD" != "$$POSTGRES_RUNTIME_PASSWORD" ] || exit 1
+        [ "$$PGPASSWORD" != "$$POSTGRES_MIGRATOR_PASSWORD" ] || exit 1
+        [ "$$PGPASSWORD" != "$$POSTGRES_RUNTIME_PASSWORD" ] || exit 1
+        psql -q -f /provision.sql >/dev/null 2>&1 || { echo 'PostgreSQL role provisioning failed' >&2; exit 1; }
     depends_on:
       postgres:
         condition: service_healthy
     networks: [data]
     restart: "no"
-  backend:
+  migrate:
     <<: *release-backend
-    command: ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--proxy-headers", "--forwarded-allow-ips", "*"]
+    environment:
+      <<: *release-environment
+      DATABASE_URL: postgresql+asyncpg://takt_migrator:${POSTGRES_MIGRATOR_PASSWORD:?Set a separate migrator password}@postgres:5432/${POSTGRES_DB:?Set the release database name}
+    command: ["python", "scripts/release_migrate.py"]
+    depends_on:
+      postgres_roles:
+        condition: service_completed_successfully
+    networks: [data]
+    restart: "no"
+  backend:
+    # Compose rejects scaling a service with an explicit container name.
+    container_name: ${COMPOSE_PROJECT_NAME:-takt-release}-backend-1
+    <<: *release-backend
+    environment:
+      <<: *release-environment
+      DATABASE_URL: postgresql+asyncpg://takt_runtime:${POSTGRES_RUNTIME_PASSWORD:?Set a separate runtime password}@postgres:5432/${POSTGRES_DB:?Set the release database name}
+    command: ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--no-access-log", "--proxy-headers", "--forwarded-allow-ips", "*"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready', timeout=2)"]
       interval: 5s
@@ -98,11 +135,18 @@ services:
       rustfs:
         condition: service_healthy
     networks: [data, edge]
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "5"
     restart: unless-stopped
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile.production
+      args:
+        TAKT_SOURCE_SHA: ${TAKT_SOURCE_SHA:?Set the clean source commit SHA}
     ports:
       - "${HTTPS_BIND:-127.0.0.1}:${HTTPS_PORT:-8443}:8443"
     volumes:

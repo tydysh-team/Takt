@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -19,6 +19,9 @@ RUN python -m pip install --no-cache-dir -c constraints.txt . \
     && chown -R takt:takt /app
 
 USER takt
+
+ARG TAKT_SOURCE_SHA=unknown
+LABEL org.opencontainers.image.revision=$TAKT_SOURCE_SHA
 
 EXPOSE 8000
 
