@@ -72,6 +72,7 @@ async def create_homework(
     session: Annotated[AsyncSession, Depends(get_db_session)],
     storage: Annotated[S3Storage | None, Depends(get_homework_storage)],
     idempotency_key: Annotated[UUID, Header(alias="Idempotency-Key")],
+    settings: Annotated[Settings, Depends(get_settings)],
     student_id: Annotated[UUID, Form()],
     title: Annotated[str, Form()],
     due_at: Annotated[datetime, Form()],
@@ -86,7 +87,7 @@ async def create_homework(
         from fastapi.exceptions import RequestValidationError
 
         raise RequestValidationError(exc.errors()) from exc
-    return await HomeworkService(session, storage).create(
+    return await HomeworkService(session, storage, settings=settings).create(
         teacher, payload, files or [], idempotency_key
     )
 
@@ -186,10 +187,11 @@ async def submit_homework(
     session: Annotated[AsyncSession, Depends(get_db_session)],
     storage: Annotated[S3Storage | None, Depends(get_homework_storage)],
     idempotency_key: Annotated[UUID, Header(alias="Idempotency-Key")],
+    settings: Annotated[Settings, Depends(get_settings)],
     comment: Annotated[str | None, Form()] = None,
     files: Annotated[list[UploadFile] | None, File()] = None,
 ) -> HomeworkSubmissionResult:
-    return await HomeworkService(session, storage).submit(
+    return await HomeworkService(session, storage, settings=settings).submit(
         student, homework_id, comment, files or [], idempotency_key
     )
 

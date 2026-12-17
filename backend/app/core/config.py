@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     s3_access_key: SecretStr | None = None
     s3_secret_key: SecretStr | None = None
     api_v1_prefix: str = "/api/v1"
+    clamd_host: str | None = None
+    clamd_port: int = Field(default=3310, ge=1, le=65535)
+    homework_storage_quota_bytes: int | None = Field(default=None, gt=0)
     smtp_host: str = "mailpit"
     smtp_port: int = Field(default=1025, ge=1, le=65535)
     smtp_username: str = ""

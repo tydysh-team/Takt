@@ -1,16 +1,17 @@
-from asyncio import CancelledError, create_task
+from asyncio import CancelledError, Event, create_task
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, nullcontext, suppress
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from starlette.middleware.base import RequestResponseEndpoint
 
 from app.admin import setup_admin
 from app.api.health import router as health_router
 from app.api.router import api_router
 from app.core.config import Settings, get_settings
-from app.core.errors import register_exception_handlers
+from app.core.errors import error_response, register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.middleware import (
     AdminOriginMiddleware,
@@ -19,19 +20,25 @@ from app.core.middleware import (
 )
 from app.core.security_events import SecurityEventsMiddleware
 from app.db.session import engine
+from app.db.worker_lease import production_worker
 from app.schemas.error import ErrorResponse
 from app.services.security_alerts import SecurityAlerts
 
 
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-    worker = create_task(application.state.security_alerts.deliver())
+    lease = production_worker(engine) if application.state.production else nullcontext()
     try:
-        yield
+        async with lease as available:
+            application.state.worker_available = available
+            worker = create_task(application.state.security_alerts.deliver())
+            try:
+                yield
+            finally:
+                worker.cancel()
+                with suppress(CancelledError):
+                    await worker
     finally:
-        worker.cancel()
-        with suppress(CancelledError):
-            await worker
         await engine.dispose()
 
 
@@ -58,6 +65,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         },
         lifespan=lifespan,
     )
+
+    application.state.production = not expose_api_docs
+    if application.state.production:
+        application.state.worker_available = Event()
+
+        @application.middleware("http")
+        async def reject_without_worker_lease(
+            request: Request, call_next: RequestResponseEndpoint,
+        ) -> Response:
+            if not request.app.state.worker_available.is_set():
+                return error_response(
+                    status_code=503, code="service_unavailable",
+                    message="Сервис временно недоступен.",
+                )
+            return await call_next(request)
 
     application.add_middleware(
         HomeworkBodyLimitMiddleware, api_prefix=resolved_settings.api_v1_prefix

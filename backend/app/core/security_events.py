@@ -74,7 +74,8 @@ def security_event(
 ) -> None:
     """Emit only application-selected codes. Callers must never pass raw request values."""
     context = current_event.get()
-    level = {"success": logging.INFO, "denied": logging.WARNING}.get(result, logging.ERROR)
+    event_levels = {"success": logging.INFO, "denied": logging.WARNING, "retry": logging.WARNING}
+    level = event_levels.get(result, logging.ERROR)
     correlation = request_id or (context.request_id if context else uuid4().hex)
     fields = {
         "timestamp": datetime.now(UTC).isoformat(),

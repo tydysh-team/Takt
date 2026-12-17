@@ -56,7 +56,15 @@ class EmailService:
             f"{button}<p>{escape(footer)}</p></body></html>",
             subtype="html",
         )
-        await asyncio.to_thread(self._smtp_send, message)
+        for delay in (1, 3, None):
+            try:
+                await asyncio.to_thread(self._smtp_send, message)
+                return
+            except (OSError, smtplib.SMTPException) as exc:
+                if delay is None or not _is_transient(exc):
+                    raise
+                security_event("smtp_delivery_retry", "smtp", "retry", "transient_transport")
+                await asyncio.sleep(delay)
 
     def _smtp_send(self, message: EmailMessage) -> None:
         settings = self.settings
@@ -79,6 +87,18 @@ class EmailService:
             if settings.smtp_username:
                 smtp.login(settings.smtp_username, settings.smtp_password.get_secret_value())
             smtp.send_message(message)
+
+
+def _is_transient(error: OSError) -> bool:
+    if isinstance(error, smtplib.SMTPRecipientsRefused):
+        return bool(error.recipients) and all(
+            400 <= status < 500 for status, _ in error.recipients.values()
+        )
+    if isinstance(error, smtplib.SMTPResponseException):
+        return 400 <= error.smtp_code < 500
+    if isinstance(error, (ssl.SSLError, smtplib.SMTPException)):
+        return isinstance(error, smtplib.SMTPServerDisconnected)
+    return True
 
 
 async def send_safely(service: EmailService, *args: str) -> None:

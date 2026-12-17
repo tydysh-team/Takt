@@ -14,6 +14,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.api.routes.homework import get_homework_storage
+from app.core.config import get_settings
 from app.core.security import utc_now
 from app.db.session import session_factory
 from app.main import app
@@ -85,12 +86,15 @@ async def account(context: ApiTestContext, role: str) -> tuple[str, str]:
             "role": role,
         },
     )
-    assert response.status_code == 201
+    assert response.status_code == 204
     login = await context.client.post(
         "/api/v1/auth/login", json={"email": email, "password": "StrongPass!123"}
     )
     assert login.status_code == 200
-    return cast(str, response.json()["id"]), cast(str, login.json()["access_token"])
+    token = cast(str, login.json()["access_token"])
+    profile = await context.client.get("/api/v1/me", headers={"Authorization": f"Bearer {token}"})
+    assert profile.status_code == 200
+    return cast(str, profile.json()["id"]), token
 
 
 async def connect(context: ApiTestContext, teacher_token: str, student_token: str) -> None:
@@ -182,6 +186,35 @@ async def test_create_replay_ownership_and_file_download(api_context: ApiTestCon
         "/api/v1/students/me/homework?limit=1", headers=headers(student_token)
     )
     assert listed.json()["total"] == 1
+
+
+async def test_teacher_cumulative_quota_does_not_count_idempotent_retry(
+    api_context: ApiTestContext, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    storage = FakeStorage()
+    app.dependency_overrides[get_homework_storage] = lambda: storage
+    monkeypatch.setattr(get_settings(), "homework_storage_quota_bytes", 10)
+    _, teacher_token = await account(api_context, "TEACHER")
+    student_id, student_token = await account(api_context, "STUDENT")
+    await connect(api_context, teacher_token, student_token)
+    key = str(uuid4())
+
+    form = payload(student_id)
+
+    async def attach(request_key: str) -> httpx.Response:
+        return await api_context.client.post(
+            "/api/v1/homework", headers=headers(teacher_token, request_key),
+            data=form, files=[("files", ("safe.txt", b"fixture", "text/plain"))],
+        )
+
+    first = await attach(key)
+    replayed = await attach(key)
+    exceeded = await attach(str(uuid4()))
+    assert first.status_code == replayed.status_code == 201
+    assert replayed.json()["id"] == first.json()["id"]
+    assert exceeded.status_code == 409
+    assert exceeded.json()["error"]["code"] == "attachment_quota_exceeded"
+    assert len(storage.objects) == 1
 
 
 async def test_other_teacher_cannot_read_assignment(api_context: ApiTestContext) -> None:

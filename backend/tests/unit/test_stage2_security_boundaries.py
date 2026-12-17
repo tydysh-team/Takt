@@ -79,6 +79,28 @@ async def test_smtp_failure_does_not_log_sensitive_arguments(
 
 
 @pytest.mark.asyncio
+async def test_smtp_retries_transient_response_and_stops_after_success(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = EmailService(Settings.model_validate(production_settings()))
+    responses = iter([451, 421, 250])
+    pauses = []
+
+    def transport(_message: object) -> None:
+        response = next(responses)
+        if response >= 400:
+            raise smtplib.SMTPResponseException(response, b"Synthetic retryable failure")
+
+    async def record_pause(delay: float) -> None:
+        pauses.append(delay)
+
+    monkeypatch.setattr(service, "_smtp_send", transport)
+    monkeypatch.setattr("app.services.email.asyncio.sleep", record_pause)
+    await service.send("synthetic@example.invalid", "Subject", "Heading", "Description")
+    assert pauses == [1, 3]
+
+
+@pytest.mark.asyncio
 async def test_combined_windows_reject_without_spending_other_budgets() -> None:
     now = 0.0
     limiter = InMemoryRateLimiter(lambda: now)
