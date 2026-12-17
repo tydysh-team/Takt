@@ -61,10 +61,20 @@ worker. Compose запускает один Uvicorn worker. Развёртыва
 3. Сохраните конфигурацию MFA и ключи `TOTP_ENCRYPTION_KEY` и
    `MFA_BACKUP_HMAC_KEY` в штатном защищённом хранилище выпуска.
    Без этих ключей восстановление MFA требует отдельного процесса.
-4. Ограничьте доступ к дампу и экспортированным файлам как к исходным данным.
-   Подтвердите совпадение контрольных сумм перед переносом.
+4. Подготовьте папку с `postgres.dump`, `SHA256SUMS.txt` и `objects/manifest.json`.
+   На доверенной машине с проверенным age выполните
+   `python backend/scripts/backup_archive.py seal /protected/snapshot /separate/recipients.txt /vault/takt.age`.
+   Передавайте в хранилище только шифротекст. Сохраните напечатанный SHA-256 отдельно
+   в журнале с контролируемой записью. Приватный ключ age хранится в отдельном
+   хранилище ключей. Рабочие plaintext-файлы размещайте на защищённом томе
+   с ограниченным доступом и утверждённым сроком хранения.
 
 ## Восстановление и переключение
+
+Получите доверенный SHA-256 и ключ из раздельных хранилищ. Подготовьте новый
+каталог на защищённом томе.
+`python backend/scripts/backup_archive.py unseal /vault/takt.age /separate/identity.txt /protected/restore --sha256 APPROVED_SHA256`.
+Проверьте SHA-256 дампа по `SHA256SUMS.txt` и целостность объектов по manifest.
 
 Создайте **новый** Compose project с отдельными volumes и другим loopback портом.
 Сначала запустите только PostgreSQL и RustFS. Восстановите
