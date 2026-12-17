@@ -7,7 +7,7 @@
 | Method | Endpoint | Access | Request DTO | Response DTO | Назначение |
 |---|---|---|---|---|---|
 | GET | `/health` | public | — | `HealthResponse` | Process health |
-| POST | `/api/v1/auth/register` | public, rate limited | `RegisterRequest` | `RegisterResponse` | Регистрация teacher/student |
+| POST | `/api/v1/auth/register` | public, rate limited | `RegisterRequest` | `204 No Content` | Регистрация teacher/student |
 | POST | `/api/v1/auth/login` | public, rate limited | `LoginRequest` | `AccessTokenResponse` | Login и cookies |
 | POST | `/api/v1/auth/refresh` | refresh cookie + CSRF | — | `AccessTokenResponse` | Rotation |
 | POST | `/api/v1/auth/logout` | refresh cookie + CSRF | — | — (`204`) | Отзыв session |
@@ -35,7 +35,7 @@
 
 ### Register и Login
 
-- `POST /api/v1/auth/register` → `201 RegisterResponse`. `RegisterRequest`; публично допустимы только `TEACHER`/`STUDENT`. Ошибки: `409 email_already_registered`, `422 validation_error`, `429 rate_limit_exceeded`.
+- `POST /api/v1/auth/register` возвращает `204 No Content` для новой и уже существующей учётной записи при корректном запросе. Доступны роли `TEACHER` и `STUDENT`. Публичный ответ не содержит ID или cookies. Ошибки валидации и лимита используют `422` и `429`.
 - `POST /api/v1/auth/login` → `200 AccessTokenResponse`; устанавливает refresh HttpOnly cookie и readable CSRF cookie. Ошибки: `401 invalid_credentials`, `422 validation_error`, `429 rate_limit_exceeded`.
 - `POST /api/v1/auth/refresh` → `200 AccessTokenResponse`; body/path/query отсутствуют, нужны refresh cookie и совпадающий `X-CSRF-Token`. Ошибки: `401 authentication_required` (включая replay/expired/inactive/missing session; cookies очищаются), `403 csrf_failed`.
 - `POST /api/v1/auth/logout` → `204`; требует CSRF даже если refresh cookie отсутствует. При наличии session она отзывается, затем обе cookies очищаются. Ошибка: `403 csrf_failed`.
@@ -71,7 +71,6 @@
 | DTO | Поля (тип; required; validation/назначение) |
 |---|---|
 | `RegisterRequest` | `email: EmailStr` yes, trim/lower; `password: SecretStr` yes, 8..128 символов без complexity rules; `first_name`, `last_name: str` yes, trim, 1..100; `middle_name: str|null` no, max 100, blank→null; `role: Literal[TEACHER,STUDENT]` yes. `timezone` не принимается |
-| `RegisterResponse` | `id: UUID`, `email: EmailStr`, `role: RoleCode`, `first_name`, `last_name: str`, `middle_name: str|null`, `created_at: datetime`; все required |
 | `LoginRequest` | `email: EmailStr` yes, trim/lower; `password: SecretStr` yes |
 | `AccessTokenResponse` | `access_token: str` yes; `token_type: Literal["bearer"]` default; `expires_in: int` seconds |
 | `CurrentUserResponse` | `id: UUID`, `email: EmailStr`, `role: RoleCode`, `first_name`, `last_name: str`, `middle_name: str|null`; все required |

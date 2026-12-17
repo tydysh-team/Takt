@@ -6,7 +6,6 @@ import type {
   CurrentUser,
   LoginPayload,
   RegisterPayload,
-  RegisterResponse,
 } from "../../api/types";
 
 const currentUserSchema = z.object({
@@ -54,7 +53,7 @@ export const authApi = {
       retryAfterRefresh: false,
     }),
   register: (payload: RegisterPayload) =>
-    apiRequest<RegisterResponse>("/auth/register", {
+    apiRequest<undefined>("/auth/register", {
       method: "POST",
       body: payload,
       authenticated: false,

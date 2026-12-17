@@ -26,7 +26,7 @@ Public-only. Поля email/password, Zod validation, submit state, registration
 
 ### `RegisterPage`
 
-Public-only. Имя, фамилия, optional отчество, email, role и password. Timezone в форме и request отсутствует; backend создаёт Profile с `Europe/Moscow`. Role только teacher/student; password — 8..128 символов без complexity rules. `POST /api/v1/auth/register`; success → login с alert. Loading и error встроены в form.
+Public-only. Имя, фамилия, optional отчество, email, role и password. Timezone передаётся по данным браузера. По умолчанию Backend использует `Europe/Moscow`. Доступны роли Teacher и Student и пароль от 8 до 128 символов. Корректный запрос `POST /api/v1/auth/register` ведёт к общему уведомлению на странице входа с доступным восстановлением пароля. Loading и error встроены в form.
 
 ### `DashboardPage`
 

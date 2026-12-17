@@ -80,7 +80,7 @@ export function LoginPage() {
           <h2>Войти в Takt</h2>
           <p>Продолжите работу в своём учебном пространстве.</p>
         </div>
-        {registered ? <Alert>Аккаунт создан. Теперь войдите в систему.</Alert> : null}
+        {registered ? <Alert>Запрос обработан. Войдите в систему или восстановите пароль.</Alert> : null}
         {passwordChanged ? <Alert>Пароль изменён. Войдите заново</Alert> : null}
         {serverError ? <Alert tone="error">{serverError}</Alert> : null}
         {challenge ? <form key="mfa" className="form-stack" onSubmit={(event) => void submitMfa(event)} noValidate>

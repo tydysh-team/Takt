@@ -8,7 +8,7 @@
 | `ApplicationRole` | Доступные frontend workspace/registration роли | `TEACHER|STUDENT` |
 | `AccessTokenResponse` | Login/refresh | одноимённый DTO; `/auth/login`, `/auth/refresh` |
 | `CurrentUser` | AuthContext | `CurrentUserResponse`; `/me` |
-| `RegisterPayload`, `RegisterResponse` | Registration | `RegisterRequest/Response` |
+| `RegisterPayload` | Registration | `RegisterRequest`, ответ `204` |
 | `LoginPayload` | Login body | `LoginRequest` |
 | `Profile`, `ProfileUpdate` | Profile query/form | `ProfileResponse`, `ProfileUpdateRequest` |
 | `StudentListItem`, `StudentDetail` | Teacher pages | backend `StudentListItem`, `StudentDetailResponse` |

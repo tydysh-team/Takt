@@ -18,11 +18,6 @@ class DomainError(Exception):
         super().__init__(self.safe_message)
 
 
-class EmailAlreadyRegisteredError(DomainError):
-    code = "email_already_registered"
-    message = "Пользователь с таким email уже зарегистрирован."
-
-
 class InvalidCredentialsError(DomainError):
     code = "invalid_credentials"
     message = "Неверный email или пароль"

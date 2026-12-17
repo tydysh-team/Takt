@@ -49,18 +49,6 @@ class RegisterRequest(BaseModel):
         return value.strip() or None if isinstance(value, str) else value
 
 
-class RegisterResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", from_attributes=True)
-
-    id: UUID
-    email: EmailStr
-    role: RoleCode
-    first_name: str
-    last_name: str
-    middle_name: str | None
-    created_at: datetime
-
-
 class LoginRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

@@ -122,11 +122,6 @@ export interface RegisterPayload {
   timezone: string;
 }
 
-export interface RegisterResponse extends Omit<CurrentUser, "role"> {
-  role: ApplicationRole;
-  created_at: string;
-}
-
 export interface LoginPayload {
   email: string;
   password: string;

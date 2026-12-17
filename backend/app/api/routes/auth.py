@@ -31,7 +31,6 @@ from app.schemas.auth import (
     MfaSetupResponse,
     MfaStatusResponse,
     RegisterRequest,
-    RegisterResponse,
 )
 from app.schemas.error import ErrorResponse
 from app.services.auth import AuthService, LoginResult
@@ -56,12 +55,10 @@ def _token_response(result: LoginResult, settings: Settings) -> AccessTokenRespo
 
 @router.post(
     "/register",
-    response_model=RegisterResponse,
-    status_code=status.HTTP_201_CREATED,
+    status_code=status.HTTP_204_NO_CONTENT,
     summary="Register a teacher or student",
-    description="Creates a User and Profile atomically. Registration does not log the user in.",
+    description="Accepts valid registration requests with a uniform response and no session.",
     responses={
-        409: {"model": ErrorResponse, "description": "Email is already registered"},
         422: {"model": ErrorResponse, "description": "Request validation failed"},
         429: {"model": ErrorResponse, "description": "Rate limit exceeded"},
     },
@@ -72,7 +69,7 @@ async def register(
     service: Annotated[AuthService, Depends(get_auth_service)],
     settings: Annotated[Settings, Depends(get_settings)],
     limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
-) -> RegisterResponse:
+) -> Response:
     await enforce_rate_limit(
         request=request,
         scope="auth:register",
@@ -80,16 +77,8 @@ async def register(
         settings=settings,
         limiter=limiter,
     )
-    result = await service.register(payload)
-    return RegisterResponse(
-        id=result.user.id,
-        email=result.user.email,
-        role=result.user.role,
-        first_name=result.profile.first_name,
-        last_name=result.profile.last_name,
-        middle_name=result.profile.middle_name,
-        created_at=result.user.created_at,
-    )
+    await service.register(payload)
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
 @router.post(

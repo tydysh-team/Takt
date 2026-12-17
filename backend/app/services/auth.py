@@ -1,15 +1,15 @@
+import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.exceptions import (
     AuthenticationRequiredError,
     CurrentPasswordInvalidError,
-    EmailAlreadyRegisteredError,
     InvalidCredentialsError,
     PasswordUnchangedError,
     RefreshReplayError,
@@ -26,12 +26,6 @@ from app.repositories.users import UserRepository
 from app.schemas.auth import ChangePasswordRequest, LoginRequest, RegisterRequest
 from app.services.mfa import MfaChallengeResult, MfaService
 from app.services.session_revocation import revoke_account_access
-
-
-@dataclass(frozen=True, slots=True)
-class RegistrationResult:
-    user: User
-    profile: Profile
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,45 +52,32 @@ class AuthService:
         self._refresh_sessions = RefreshSessionRepository(session)
         self.mfa = MfaService(session, settings, passwords)
 
-    async def register(self, payload: RegisterRequest) -> RegistrationResult:
-        email = str(payload.email).strip().lower()
-        raw_password = payload.password.get_secret_value()
+    async def register(self, payload: RegisterRequest) -> None:
+        password_hash = await asyncio.to_thread(
+            self._passwords.hash, payload.password.get_secret_value()
+        )
+        statement = (
+            insert(User)
+            .values(email=str(payload.email).strip().lower(), password_hash=password_hash,
+                    role=payload.role)
+            .on_conflict_do_nothing(constraint="uq_users_email")
+            .returning(User.id)
+        )
         try:
-            if await self._users.get_by_email(email) is not None:
-                raise EmailAlreadyRegisteredError()
-
-            user = User(
-                email=email,
-                password_hash=self._passwords.hash(raw_password),
-                role=payload.role,
-            )
-            profile = Profile(
-                first_name=payload.first_name,
-                last_name=payload.last_name,
-                middle_name=payload.middle_name,
-                timezone=payload.timezone,
-            )
-            user.profile = profile
-            if payload.role == RoleCode.TEACHER:
-                user.teacher_profile = TeacherProfile()
-            else:
-                user.student_profile = StudentProfile()
-            self._users.add(user)
-            await self._session.flush()
+            user_id = (await self._session.execute(statement)).scalar_one_or_none()
+            if user_id is not None:
+                self._session.add(Profile(
+                    user_id=user_id, first_name=payload.first_name, last_name=payload.last_name,
+                    middle_name=payload.middle_name, timezone=payload.timezone,
+                ))
+                if payload.role == RoleCode.TEACHER:
+                    self._session.add(TeacherProfile(user_id=user_id))
+                else:
+                    self._session.add(StudentProfile(user_id=user_id))
             await self._session.commit()
-        except EmailAlreadyRegisteredError:
-            await self._session.rollback()
-            raise
-        except IntegrityError as exc:
-            await self._session.rollback()
-            driver_error = getattr(exc.orig, "__cause__", None) or exc.orig
-            if getattr(driver_error, "constraint_name", None) == "uq_users_email":
-                raise EmailAlreadyRegisteredError() from exc
-            raise
         except Exception:
             await self._session.rollback()
             raise
-        return RegistrationResult(user=user, profile=profile)
 
     async def login(self, payload: LoginRequest) -> LoginResult | MfaChallengeResult:
         email = str(payload.email).strip().lower()

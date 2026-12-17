@@ -14,7 +14,6 @@ from app.core.exceptions import (
     ConnectionNotFoundError,
     CsrfValidationError,
     DomainError,
-    EmailAlreadyRegisteredError,
     ForbiddenError,
     InvalidCredentialsError,
     InvalidInvitationError,
@@ -146,7 +145,6 @@ async def domain_exception_handler(_request: Request, exc: DomainError) -> JSONR
     if isinstance(
         exc,
         (
-            EmailAlreadyRegisteredError,
             AlreadyConnectedError,
             InvitationNotActiveError,
             LessonTimeConflictError,

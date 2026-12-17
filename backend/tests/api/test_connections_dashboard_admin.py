@@ -45,14 +45,16 @@ async def register_and_login(
             "role": role,
         },
     )
-    assert registration.status_code == 201
+    assert registration.status_code == 204
     login = await context.client.post(
         "/api/v1/auth/login",
         json={"email": email, "password": PASSWORD},
     )
     assert login.status_code == 200
-    identity = {"id": registration.json()["id"], "email": email}
-    return identity, login.json()["access_token"]
+    token = login.json()["access_token"]
+    profile = await context.client.get("/api/v1/me", headers=authorization(token))
+    assert profile.status_code == 200
+    return {"id": profile.json()["id"], "email": email}, token
 
 
 def authorization(token: str) -> dict[str, str]:

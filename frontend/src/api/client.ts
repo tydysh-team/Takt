@@ -218,7 +218,6 @@ export function readableError(error: unknown): string {
     invalid_credentials: "Неверный email или пароль.",
     current_password_invalid: "Неверный текущий пароль.",
     password_unchanged: "Новый пароль должен отличаться от текущего.",
-    email_already_registered: "Пользователь с таким email уже зарегистрирован.",
     rate_limit_exceeded: "Слишком много попыток. Повторите позже.",
     invitation_invalid: "Код недействителен, истёк или уже использован.",
     invitation_not_active: "Приглашение больше не активно.",
