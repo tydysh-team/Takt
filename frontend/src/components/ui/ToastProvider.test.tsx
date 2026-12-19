@@ -35,7 +35,7 @@ describe("toast notifications", () => {
     ["Предупреждение", "Предупреждение", 10000], ["Ошибка", "Ошибка", 10000],
   ] as const)("uses the configured lifetime for %s and animates removal", (button, text, lifetime) => {
     const { region } = setup();
-    fireEvent.click(screen.getByRole("button", { name: button, exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: button }));
     expect(within(region).getByText(text)).toBeTruthy();
     expect(within(region).getByRole(button === "Ошибка" ? "alert" : "status").getAttribute("aria-atomic")).toBe("true");
     advance(lifetime - 1);

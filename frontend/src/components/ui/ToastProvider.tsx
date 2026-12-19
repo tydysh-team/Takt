@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PropsWithChildren } from "react";
 import { createPortal } from "react-dom";
+import type { CurrentUser } from "../../api/types";
 
 import { ToastContext, type ToastOptions, type ToastTone } from "./toast-context";
 
@@ -14,6 +15,7 @@ interface ToastItem {
 
 const exitDuration = 180;
 const lifetimes: Record<ToastTone, number> = { success: 5000, info: 5000, warning: 10000, error: 10000 };
+const remindedInMemory = new Set<string>();
 
 function ToastCard({ toast, dismiss, remove }: {
   toast: ToastItem;
@@ -58,7 +60,22 @@ function ToastCard({ toast, dismiss, remove }: {
   </div>;
 }
 
-export function ToastProvider({ children }: PropsWithChildren) {
+export function ToastProvider({ children, reminderUser, onReminderAction }: PropsWithChildren<{ reminderUser?: CurrentUser; onReminderAction?: () => void }>) {
+  const [reminder, setReminder] = useState(false);
+  useEffect(() => {
+    if (!reminderUser || reminderUser.email_verified_at) { queueMicrotask(() => { setReminder(false); }); return; }
+    const key = `takt-email-verification-reminder:${reminderUser.id}`;
+    if (remindedInMemory.has(key)) return;
+    try { if (window.localStorage.getItem(key)) return; window.localStorage.setItem(key, "1"); }
+    catch { /* Private browsing can disable localStorage. */ }
+    remindedInMemory.add(key);
+    queueMicrotask(() => { setReminder(true); });
+  }, [reminderUser]);
+  useEffect(() => {
+    if (!reminder) return;
+    const timer = window.setTimeout(() => { setReminder(false); }, 15_000);
+    return () => { window.clearTimeout(timer); };
+  }, [reminder]);
   const [items, setItems] = useState<ToastItem[]>([]);
   const nextId = useRef(0);
   const notify = useCallback((message: string, options: ToastOptions = {}) => {
@@ -83,6 +100,12 @@ export function ToastProvider({ children }: PropsWithChildren) {
     {children}
     {typeof document === "undefined" ? null : createPortal(
       <div className="toast-stack" role="region" aria-label="Уведомления">
+        {reminder ? <div className="toast email-reminder" role="status">
+          <span className="toast__icon" aria-hidden="true">✉</span>
+          <span><strong>Подтвердите электронную почту</strong><small>Это позволит восстановить пароль, если вы его забудете</small>
+            <button type="button" className="email-reminder__action" onClick={() => { setReminder(false); onReminderAction?.(); }}>Перейти в профиль</button></span>
+          <button type="button" className="toast__close" aria-label="Закрыть уведомление" onClick={() => { setReminder(false); }}>×</button>
+        </div> : null}
         {items.map((toast) => <ToastCard key={toast.id} toast={toast} dismiss={dismiss} remove={remove} />)}
       </div>, document.body,
     )}

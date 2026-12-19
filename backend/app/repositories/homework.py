@@ -46,6 +46,22 @@ class HomeworkRepository:
     def add_review(self, review: HomeworkReview) -> None:
         self.session.add(review)
 
+    async def attachment_usage(self, owner_id: UUID) -> int:
+        assigned = (
+            select(func.coalesce(func.sum(HomeworkAttachment.size_bytes), 0))
+            .join(Homework, Homework.id == HomeworkAttachment.homework_id)
+            .where(Homework.teacher_id == owner_id)
+        )
+        submitted = (
+            select(func.coalesce(func.sum(HomeworkAttachment.size_bytes), 0))
+            .join(HomeworkSubmission, HomeworkSubmission.id == HomeworkAttachment.submission_id)
+            .join(Homework, Homework.id == HomeworkSubmission.homework_id)
+            .where(Homework.student_id == owner_id)
+        )
+        return int(await self.session.scalar(assigned) or 0) + int(
+            await self.session.scalar(submitted) or 0
+        )
+
     async def lock_for_review(self, submission_id: UUID, teacher_id: UUID) -> Homework | None:
         homework_id = await self.session.scalar(
             select(HomeworkSubmission.homework_id).where(HomeworkSubmission.id == submission_id)

@@ -29,6 +29,7 @@ async def current_user(
     return CurrentUserResponse(
         id=user.id,
         email=user.email,
+        email_verified_at=user.email_verified_at,
         role=user.role,
         first_name=user.profile.first_name,
         last_name=user.profile.last_name,

@@ -7,9 +7,11 @@ import { formatCount, formatPercent } from "./progress-format";
 export function AttendanceBlock({
   data,
   action,
+  comparison,
 }: {
   data: LessonHistoryAggregatesDTO;
   action?: ReactNode;
+  comparison?: ReactNode;
 }) {
   return (
     <section className="progress-block" aria-labelledby="progress-attendance-title">
@@ -28,6 +30,7 @@ export function AttendanceBlock({
         <MetricCard label="Не отмечено" value={formatCount(data.unmarked_lessons)} />
         <MetricCard label="Отменено" value={formatCount(data.cancelled_lessons)} />
       </div>
+      {comparison}
       {action ? <div>{action}</div> : null}
     </section>
   );

@@ -5,12 +5,11 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from conftest import require_test_database_url
+from conftest import require_test_database_url, session_token
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from app.core.config import get_settings
-from app.core.security import TokenService, utc_now
+from app.core.security import utc_now
 from app.db.session import get_db_session
 from app.main import app
 from app.models.enums import RoleCode
@@ -68,13 +67,8 @@ async def test_concurrent_series_writes_are_serialized(competitor: str) -> None:
                     created_at=utc_now(),
                 )
             )
-            await setup.commit()
+            token = await session_token(setup, teacher_id, RoleCode.TEACHER)
 
-        token = (
-            TokenService(get_settings())
-            .create_access_token(user_id=teacher_id, role=RoleCode.TEACHER)
-            .value
-        )
         start = utc_now() + timedelta(days=30)
         common = {
             "student_id": str(student_id),
@@ -188,13 +182,8 @@ async def test_concurrent_creates_require_confirmation_for_the_second_lesson() -
                     created_at=utc_now(),
                 )
             )
-            await setup.commit()
+            token = await session_token(setup, teacher_id, RoleCode.TEACHER)
 
-        token = (
-            TokenService(get_settings())
-            .create_access_token(user_id=teacher_id, role=RoleCode.TEACHER)
-            .value
-        )
         start = utc_now() + timedelta(days=30)
         body = {
             "student_id": str(student_id),
@@ -343,14 +332,8 @@ async def test_concurrent_other_teachers_cannot_book_same_student() -> None:
                 }
 
                 async def create(teacher_id: UUID) -> httpx.Response:
-                    token = (
-                        TokenService(get_settings())
-                        .create_access_token(
-                            user_id=teacher_id,
-                            role=RoleCode.TEACHER,
-                        )
-                        .value
-                    )
+                    async with sessions() as issuer:
+                        token = await session_token(issuer, teacher_id, RoleCode.TEACHER)
                     return await client.post(
                         "/api/v1/lessons",
                         headers={"Authorization": f"Bearer {token}"},

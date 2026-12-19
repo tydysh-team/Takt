@@ -20,6 +20,7 @@ class S3Storage:
         self._client: Any = boto3.client(
             "s3",
             endpoint_url=settings.s3_endpoint_url,
+            verify=settings.s3_ca_bundle or True,
             region_name=settings.s3_region,
             aws_access_key_id=settings.s3_access_key.get_secret_value(),
             aws_secret_access_key=settings.s3_secret_key.get_secret_value(),

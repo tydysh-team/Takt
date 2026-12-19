@@ -4,16 +4,19 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
 
 import { LessonCreateForm } from "./LessonCreateForm";
-import { LessonParticipants, groupLabel, participantIds } from "./LessonParticipants";
+import { LessonParticipants } from "./LessonParticipants";
+import { groupLabel, participantIds } from "./lesson-participants";
 import { invalidateLessonRelated } from "../../api/invalidation";
 import type { LessonReadDTO } from "../../api/types";
 import { scheduleCalendarItems } from "./schedule-items";
 
 afterEach(cleanup);
 
+const anna = { id: "a", first_name: "Анна", last_name: "Петрова", middle_name: null };
+const boris = { id: "b", first_name: "Борис", last_name: "Иванов", middle_name: null };
 const students = [
-  { id: "a", first_name: "Анна", last_name: "Петрова", middle_name: null },
-  { id: "b", first_name: "Борис", last_name: "Иванов", middle_name: null },
+  anna,
+  boris,
   { id: "c", first_name: "Вера", last_name: "Смирнова", middle_name: null },
 ];
 
@@ -70,7 +73,7 @@ describe("group lesson form", () => {
     expect(onCreate).toHaveBeenCalledWith({ student_ids: ["a", "b"], title: "Алгебра", description: "Уравнения",
       starts_at: "2035-03-15T12:30:00Z", duration_minutes: 60 });
     rerender(<LessonCreateForm {...props} serverTimeError="Борис Иванов: занят в 12:30" />);
-    expect((screen.getByLabelText("Название") as HTMLInputElement).value).toBe("Алгебра");
+    expect(screen.getByLabelText<HTMLInputElement>("Название").value).toBe("Алгебра");
     expect(screen.getByRole("button", { name: "Участники: выбрано 2" })).toBeTruthy();
     expect(screen.getByText("Борис Иванов: занят в 12:30")).toBeTruthy();
   });
@@ -82,7 +85,7 @@ const lesson: LessonReadDTO = {
   is_rescheduled: false, attendance: "not_set", cancellation_reason: null,
   teacher: { id: "t", first_name: "Иван", last_name: "Иванов", middle_name: null },
   student: null, participant_count: 2,
-  participants: [{ ...students[0]!, attendance: "present" }, { ...students[1]!, attendance: "absent" }],
+  participants: [{ ...anna, attendance: "present" }, { ...boris, attendance: "absent" }],
 };
 
 describe("group participants", () => {
@@ -97,10 +100,11 @@ describe("group participants", () => {
   it("lets the teacher change each attendance independently including reset", () => {
     const onAttendance = vi.fn();
     render(<LessonParticipants lesson={lesson} isTeacher canUpdate pending={false} onAttendance={onAttendance} />);
-    const rows = screen.getAllByRole("listitem");
-    expect(within(rows[0]!).getByText("Анна Петрова")).toBeTruthy();
-    expect(within(rows[1]!).getByText("Борис Иванов")).toBeTruthy();
-    fireEvent.click(within(rows[1]!).getByRole("button", { name: "Не отмечено" }));
+    const [first, second] = screen.getAllByRole("listitem");
+    if (!first || !second) throw new Error("Expected separate rows for both participants");
+    expect(within(first).getByText("Анна Петрова")).toBeTruthy();
+    expect(within(second).getByText("Борис Иванов")).toBeTruthy();
+    fireEvent.click(within(second).getByRole("button", { name: "Не отмечено" }));
     expect(onAttendance).toHaveBeenCalledWith("not_set", "b");
   });
 

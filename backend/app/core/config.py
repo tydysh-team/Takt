@@ -1,4 +1,5 @@
 from functools import lru_cache
+from ipaddress import ip_address
 from typing import Literal
 
 from pydantic import AnyHttpUrl, Field, SecretStr, field_validator, model_validator
@@ -13,6 +14,7 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
+        hide_input_in_errors=True,
     )
 
     app_name: str = "Takt API"
@@ -21,12 +23,28 @@ class Settings(BaseSettings):
 
     database_url: str
     test_database_url: str | None = None
+    database_tls_ca_file: str | None = None
     s3_endpoint_url: str = "http://rustfs:9000"
+    s3_ca_bundle: str | None = None
     s3_bucket: str = "takt-homework"
     s3_region: str = "us-east-1"
     s3_access_key: SecretStr | None = None
     s3_secret_key: SecretStr | None = None
     api_v1_prefix: str = "/api/v1"
+    clamd_host: str | None = None
+    clamd_port: int = Field(default=3310, ge=1, le=65535)
+    homework_storage_quota_bytes: int | None = Field(default=None, gt=0)
+    smtp_host: str = "mailpit"
+    smtp_port: int = Field(default=1025, ge=1, le=65535)
+    smtp_username: str = ""
+    smtp_password: SecretStr = SecretStr("")
+    smtp_ssl: bool = False
+    smtp_starttls: bool = False
+    smtp_timeout_seconds: int = Field(default=10, ge=1, le=60)
+    smtp_from_address: str = "no-reply@takt.local"
+    smtp_from_name: str = "Takt"
+    security_alert_recipient: str = ""
+    frontend_public_url: AnyHttpUrl = "http://localhost:5173"  # type: ignore[assignment]
 
     cors_origins: list[AnyHttpUrl] = Field(default_factory=list)
     cors_allow_private_network: bool = True
@@ -57,6 +75,9 @@ class Settings(BaseSettings):
     register_rate_limit: int = Field(default=3, ge=1, le=100)
     invitation_accept_rate_limit: int = Field(default=10, ge=1, le=100)
     rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
+    account_action_resend_seconds: int = Field(default=60, ge=1, le=3600)
+    account_action_hourly_limit: int = Field(default=5, ge=1, le=100)
+    account_action_ip_limit: int = Field(default=20, ge=1, le=1000)
 
     @field_validator("totp_encryption_key", "mfa_backup_hmac_key", mode="before")
     @classmethod
@@ -107,8 +128,48 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def reject_placeholder_production_secrets(self) -> "Settings":
+        if self.s3_ca_bundle and not self.s3_endpoint_url.startswith("https://"):
+            raise ValueError("An S3 CA bundle requires an HTTPS endpoint")
+        if self.smtp_ssl and self.smtp_starttls:
+            raise ValueError("SMTP_SSL and SMTP_STARTTLS cannot both be enabled")
+        smtp_password_set = bool(self.smtp_password.get_secret_value())
+        if bool(self.smtp_username.strip()) != smtp_password_set:
+            raise ValueError("SMTP username and password must be configured together")
+        if smtp_password_set and not (self.smtp_ssl or self.smtp_starttls):
+            raise ValueError("SMTP authentication requires TLS")
         if self.app_env != "production":
             return self
+        url = self.frontend_public_url
+        host = (url.host or "").lower().rstrip(".")
+        try:
+            address = ip_address(host.strip("[]"))
+        except ValueError:
+            local_host = "." not in host or host.endswith((".localhost", ".local", ".test"))
+        else:
+            local_host = not address.is_global
+        origin = str(url).rstrip("/")
+        if (
+            url.scheme != "https"
+            or local_host
+            or url.username is not None
+            or url.password is not None
+            or url.path not in ("", "/", None)
+            or url.query is not None
+            or url.fragment is not None
+            or (
+                origin not in self.cors_origin_strings
+                and host not in self.trusted_hosts
+            )
+        ):
+            raise ValueError("Production FRONTEND_PUBLIC_URL must be a trusted HTTPS origin")
+        smtp_host = self.smtp_host.strip().lower().rstrip(".")
+        if (
+            smtp_host in {"", "localhost", "127.0.0.1", "::1"}
+            or smtp_host.split(".")[0] == "mailpit"
+        ):
+            raise ValueError("Production SMTP must use a separate mail service")
+        if not (self.smtp_ssl or self.smtp_starttls):
+            raise ValueError("Production SMTP requires TLS")
         for secret in (
             self.jwt_secret_key,
             self.refresh_token_hmac_key,
@@ -153,4 +214,3 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
-

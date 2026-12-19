@@ -191,6 +191,16 @@ class LessonRepository:
             statement = statement.where(Lesson.starts_at < date_to)
         return await self._records(statement.order_by(Lesson.starts_at, Lesson.id))
 
+    async def next_planned(self, scope: LessonAccessScope, *, now: datetime) -> LessonRecord | None:
+        statement = (
+            self._scoped(self._select(), scope)
+            .where(Lesson.cancelled_at.is_(None), Lesson.starts_at > now)
+            .order_by(Lesson.starts_at, Lesson.id)
+            .limit(1)
+        )
+        records = await self._records(statement)
+        return records[0] if records else None
+
     @staticmethod
     def _scoped(
         statement: Select[Lesson, Profile], scope: LessonAccessScope

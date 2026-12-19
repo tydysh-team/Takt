@@ -3,11 +3,15 @@ from typing import Protocol, cast
 from uuid import UUID, uuid4
 
 import httpx
+import pyotp
 import pytest
+from cryptography.fernet import Fernet
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.security import PasswordService, utc_now
 from app.models.enums import RoleCode
+from app.models.mfa import UserTotp
 from app.models.profile import Profile
 from app.models.teacher_invitation import TeacherInvitation
 from app.models.user import User
@@ -41,14 +45,16 @@ async def register_and_login(
             "role": role,
         },
     )
-    assert registration.status_code == 201
+    assert registration.status_code == 204
     login = await context.client.post(
         "/api/v1/auth/login",
         json={"email": email, "password": PASSWORD},
     )
     assert login.status_code == 200
-    identity = {"id": registration.json()["id"], "email": email}
-    return identity, login.json()["access_token"]
+    token = login.json()["access_token"]
+    profile = await context.client.get("/api/v1/me", headers=authorization(token))
+    assert profile.status_code == 200
+    return {"id": profile.json()["id"], "email": email}, token
 
 
 def authorization(token: str) -> dict[str, str]:
@@ -428,11 +434,15 @@ async def test_student_dashboard_is_correct(api_context: ApiTestContext) -> None
     assert "teacher_note" not in response.text
 
 
-async def test_non_admin_cannot_authenticate_to_admin(api_context: ApiTestContext) -> None:
-    identity, _ = await register_and_login(api_context, "TEACHER")
+@pytest.mark.parametrize("role", ["TEACHER", "STUDENT"])
+async def test_non_admin_cannot_authenticate_to_admin(
+    api_context: ApiTestContext, role: str
+) -> None:
+    identity, _ = await register_and_login(api_context, role)
     login = await api_context.client.post(
         "/admin/login",
-        data={"username": identity["email"], "password": PASSWORD},
+        headers={"Origin": "http://testserver"},
+        data={"username": identity["email"], "password": PASSWORD, "code": "123456"},
     )
     assert login.status_code in {400, 401}
     response = await api_context.client.get("/admin/")
@@ -451,10 +461,19 @@ async def test_admin_can_authenticate_to_admin(api_context: ApiTestContext) -> N
     admin.profile = Profile(first_name="Admin", last_name="User", timezone="Europe/Moscow")
     api_context.session.add(admin)
     await api_context.session.commit()
+    key = get_settings().totp_encryption_key
+    assert key is not None
+    secret = pyotp.random_base32()
+    api_context.session.add(UserTotp(
+        user_id=admin.id, enabled_at=utc_now(),
+        encrypted_secret=Fernet(key.get_secret_value().encode()).encrypt(secret.encode()).decode(),
+    ))
+    await api_context.session.commit()
 
     login = await api_context.client.post(
         "/admin/login",
-        data={"username": email, "password": PASSWORD},
+        headers={"Origin": "http://testserver"},
+        data={"username": email, "password": PASSWORD, "code": pyotp.TOTP(secret).now()},
     )
     assert login.status_code in {302, 303}
     response = await api_context.client.get("/admin/")

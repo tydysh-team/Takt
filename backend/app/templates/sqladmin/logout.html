@@ -1,0 +1,7 @@
+{% extends "sqladmin/layout.html" %}
+{% block content %}
+<form action="{{ url_for('admin:logout') }}" method="post">
+  <button type="submit" class="btn btn-primary">Выйти из панели администратора</button>
+  <a href="{{ url_for('admin:index') }}" class="btn btn-secondary">Отмена</a>
+</form>
+{% endblock %}

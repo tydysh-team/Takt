@@ -1,6 +1,8 @@
 import os
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from datetime import timedelta
+from uuid import UUID, uuid4
 
 os.environ.setdefault(
     "DATABASE_URL",
@@ -33,6 +35,7 @@ os.environ.setdefault(
 )
 
 import httpx  # noqa: E402
+import pytest  # noqa: E402
 import pytest_asyncio  # noqa: E402
 from sqlalchemy.engine import make_url  # noqa: E402
 from sqlalchemy.ext.asyncio import (  # noqa: E402
@@ -45,9 +48,12 @@ from app.admin import admin_authentication  # noqa: E402
 from app.api.dependencies.auth import get_rate_limiter  # noqa: E402
 from app.core.config import get_settings  # noqa: E402
 from app.core.rate_limit import InMemoryRateLimiter  # noqa: E402
+from app.core.security import TokenService, utc_now  # noqa: E402
 from app.db.session import get_db_session  # noqa: E402
 from app.db.session import session_factory as application_session_factory  # noqa: E402
 from app.main import app  # noqa: E402
+from app.models.enums import RoleCode  # noqa: E402
+from app.models.refresh_session import RefreshSession  # noqa: E402
 
 
 @dataclass(slots=True)
@@ -56,28 +62,37 @@ class ApiTestContext:
     session: AsyncSession
 
 
+async def session_token(session: AsyncSession, user_id: UUID, role: RoleCode) -> str:
+    """Issue a test credential backed by an actual logical session."""
+    now = utc_now()
+    tokens = TokenService(get_settings())
+    family_id = uuid4()
+    session.add(RefreshSession(
+        user_id=user_id, family_id=family_id,
+        token_hash=tokens.digest_refresh_token(tokens.generate_refresh_token()),
+        created_at=now, last_used_at=now, expires_at=now + timedelta(days=1),
+    ))
+    await session.commit()
+    return tokens.create_access_token(user_id=user_id, role=role, family_id=family_id).value
+
+
 def require_test_database_url() -> str:
     settings = get_settings()
     value = settings.test_database_url
     if value is None:
         raise RuntimeError("TEST_DATABASE_URL must point to a migrated PostgreSQL test database")
     target, application = make_url(value), make_url(settings.database_url)
-    name = (target.database or "").lower()
-    if not (name.endswith("_test") or name.startswith("test_")):
-        raise RuntimeError(
-            "Refusing tests: database name must start with 'test_' or end with '_test'"
-        )
-    if (target.host, target.port or 5432, target.database) == (
-        application.host,
-        application.port or 5432,
-        application.database,
-    ) and settings.app_env != "test":
-        raise RuntimeError("Refusing tests against the application database")
+    if settings.app_env != "test":
+        raise RuntimeError("Database tests require APP_ENV=test")
+    if target.database != "takt_test" or target.host not in ("localhost", "127.0.0.1", "::1"):
+        raise RuntimeError("Database tests require a dedicated loopback takt_test database")
+    if target != application:
+        raise RuntimeError("DATABASE_URL and TEST_DATABASE_URL must target the same QA database")
     return value
 
 
 @pytest_asyncio.fixture
-async def api_context() -> AsyncIterator[ApiTestContext]:
+async def api_context(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ApiTestContext]:
     """Run API tests in a rollback-only transaction on a migrated PostgreSQL database."""
     database_url = require_test_database_url()
 
@@ -100,6 +115,9 @@ async def api_context() -> AsyncIterator[ApiTestContext]:
             def override_rate_limiter() -> InMemoryRateLimiter:
                 return limiter
 
+            monkeypatch.setattr("app.admin.get_rate_limiter", override_rate_limiter)
+            for view in app.state.admin.views:
+                monkeypatch.setattr(view, "session_maker", session_factory)
             app.dependency_overrides[get_db_session] = override_session
             app.dependency_overrides[get_rate_limiter] = override_rate_limiter
             transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 12345))

@@ -14,7 +14,6 @@ from app.core.exceptions import (
     ConnectionNotFoundError,
     CsrfValidationError,
     DomainError,
-    EmailAlreadyRegisteredError,
     ForbiddenError,
     InvalidCredentialsError,
     InvalidInvitationError,
@@ -38,6 +37,7 @@ from app.core.exceptions import (
     StudentNotAvailableError,
     StudentScheduleConflictError,
 )
+from app.core.security_events import security_event
 from app.schemas.error import ErrorDetail, ErrorResponse
 from app.services.homework import HomeworkFailure
 
@@ -125,16 +125,17 @@ async def http_exception_handler(
     )
 
 
-async def unexpected_exception_handler(request: Request, exc: Exception) -> JSONResponse:
-    logger.exception(
-        "Unhandled application error",
-        extra={"method": request.method, "path": request.url.path},
-        exc_info=exc,
-    )
+async def unexpected_exception_handler(request: Request, _exc: Exception) -> JSONResponse:
+    logger.error("Unhandled application error")
+    request_id = getattr(request.state, "security_request_id", None)
+    headers = {"Cache-Control": "no-store"}
+    if isinstance(request_id, str):
+        headers["X-Request-ID"] = request_id
     return error_response(
         status_code=500,
         code="internal_error",
         message="An unexpected server error occurred.",
+        headers=headers,
     )
 
 
@@ -144,7 +145,6 @@ async def domain_exception_handler(_request: Request, exc: DomainError) -> JSONR
     if isinstance(
         exc,
         (
-            EmailAlreadyRegisteredError,
             AlreadyConnectedError,
             InvitationNotActiveError,
             LessonTimeConflictError,
@@ -200,6 +200,8 @@ async def domain_exception_handler(_request: Request, exc: DomainError) -> JSONR
 
 def register_exception_handlers(app: FastAPI) -> None:
     async def homework_failure_handler(_request: Request, exc: HomeworkFailure) -> JSONResponse:
+        if exc.code == "storage_unavailable":
+            security_event("object_storage_failed", "rustfs", "failure", "storage_unavailable")
         return error_response(status_code=exc.status, code=exc.code, message=exc.message)
 
     app.add_exception_handler(HomeworkFailure, homework_failure_handler)  # type: ignore[arg-type]
