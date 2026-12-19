@@ -2,6 +2,7 @@ import { environment } from "../shared/config/environment";
 import { apiSettings } from "../shared/config/api-settings";
 import { resolveApiUrl } from "../shared/config/api-url";
 
+import { withIndexedDbAuthCookieLock } from "./auth-cookie-lock";
 import type { AccessTokenResponse, ApiErrorEnvelope } from "./types";
 
 export interface ApiErrorDetail {
@@ -153,10 +154,10 @@ async function execute<T>(path: string, options: RequestOptions): Promise<T> {
   return (await response.json()) as T;
 }
 
-export function withAuthCookieLock<T>(task: () => Promise<T>): Promise<T> {
+export function withAuthCookieLock<T>(task: (signal?: AbortSignal) => Promise<T>): Promise<T> {
   const name = "takt:auth-cookies:" + environment.apiBaseUrl;
   const locks = typeof navigator === "undefined" ? undefined : (navigator as Partial<Navigator>).locks;
-  return locks ? locks.request(name, task) : task();
+  return locks ? locks.request(name, () => task()) : withIndexedDbAuthCookieLock(name, task);
 }
 
 export async function refreshAccessToken(): Promise<string> {
@@ -164,7 +165,8 @@ export async function refreshAccessToken(): Promise<string> {
 
   const generationAtStart = tokenGeneration;
 
-  refreshRequest = withAuthCookieLock(() => execute<AccessTokenResponse>("/auth/refresh", {
+  refreshRequest = withAuthCookieLock((signal) => execute<AccessTokenResponse>("/auth/refresh", {
+    ...(signal && { signal }),
     method: "POST",
     authenticated: false,
     retryAfterRefresh: false,

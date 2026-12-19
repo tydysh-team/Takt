@@ -60,7 +60,8 @@ export const authApi = {
       retryAfterRefresh: false,
     }),
   logout: () =>
-    withAuthCookieLock(() => apiRequest<undefined>("/auth/logout", {
+    withAuthCookieLock((signal) => apiRequest<undefined>("/auth/logout", {
+      ...(signal && { signal }),
       method: "POST",
       authenticated: false,
       retryAfterRefresh: false,
