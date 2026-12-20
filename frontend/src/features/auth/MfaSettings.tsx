@@ -18,7 +18,7 @@ export function MfaSettings() {
   const status = useMfaStatus();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const { endSession } = useAuth();
+  const { endSession, user } = useAuth();
   const [step, setStep] = useState<WizardStep>("idle");
   const [setup, setSetup] = useState<MfaSetup | null>(null);
   const [qrUrl, setQrUrl] = useState<string | null>(null);
@@ -172,7 +172,8 @@ export function MfaSettings() {
     {status.data?.enabled && step === "idle" ? <div className="form-stack">
       <p>Для входа в аккаунт теперь нужен код Authenticator или резервный код.</p>
       <Button type="button" onClick={() => { setStep("password"); }}>Перевыпустить резервные коды</Button>
-      <Button type="button" variant="ghost" onClick={() => { setError(null); setDisableOpen(true); }}>Отключить 2FA</Button>
+      {user?.role === "ADMIN" ? <p>Двухфакторная аутентификация обязательна для администратора.</p>
+        : <Button type="button" variant="ghost" onClick={() => { setError(null); setDisableOpen(true); }}>Отключить 2FA</Button>}
     </div> : null}
     {status.data?.enabled && step === "password" ? <form className="form-stack" onSubmit={(event) => void regenerate(event)}>
       <p>Подтвердите личность перед перевыпуском. Старые коды станут недействительными.</p>

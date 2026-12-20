@@ -4,7 +4,6 @@ import type {
   CurrentUser,
   LoginPayload,
   RegisterPayload,
-  RegisterResponse,
 } from "../../api/types";
 
 export type SessionStatus = "bootstrapping" | "authenticated" | "unauthenticated";
@@ -14,7 +13,7 @@ export interface AuthContextValue {
   user: CurrentUser | null;
   login: (payload: LoginPayload) => Promise<CurrentUser | { mfa_required: true; challenge: string }>;
   verifyMfaLogin: (payload: { challenge: string; code: string }) => Promise<CurrentUser>;
-  register: (payload: RegisterPayload) => Promise<RegisterResponse>;
+  register: (payload: RegisterPayload) => Promise<void>;
   logout: () => Promise<void>;
   endSession: () => void;
   updateCurrentUser: (user: CurrentUser) => void;

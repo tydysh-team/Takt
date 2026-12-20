@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from alembic import context
 from app.core.config import get_settings
 from app.db.base import Base
+from app.db.tls import postgres_connect_args
 from app.models import (
     Lesson,
     Profile,
@@ -72,6 +73,8 @@ async def run_async_migrations() -> None:
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        connect_args=postgres_connect_args(settings),
+        hide_parameters=True,
     )
 
     async with connectable.connect() as connection:

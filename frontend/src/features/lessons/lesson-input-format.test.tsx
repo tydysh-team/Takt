@@ -102,10 +102,12 @@ describe("controlled lesson inputs", () => {
 
   it("retains the calendar and the existing hour/minute picker", () => {
     const { container } = render(<Fields />);
-    const calendar = container.querySelector<HTMLInputElement>('input[type="date"]')!;
-    calendar.showPicker = vi.fn();
+    const calendar = container.querySelector<HTMLInputElement>('input[type="date"]');
+    if (!calendar) throw new Error("Expected the native date input");
+    const showPicker = vi.fn();
+    calendar.showPicker = showPicker;
     fireEvent.click(screen.getByRole("button", { name: "Выбрать дату в календаре" }));
-    expect(calendar.showPicker).toHaveBeenCalledOnce();
+    expect(showPicker).toHaveBeenCalledOnce();
     fireEvent.change(calendar, { target: { value: "2026-12-02" } });
     expect(screen.getByLabelText<HTMLInputElement>("Дата").value).toBe("02.12.2026");
     fireEvent.click(screen.getByRole("button", { name: "Выбрать время" }));

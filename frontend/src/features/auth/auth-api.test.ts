@@ -20,6 +20,15 @@ function requestPath(input: string | URL | Request): string {
   return new URL(input.url).pathname;
 }
 
+const currentUser = {
+  id: "8f87f4b3-30ce-4fce-baf0-402ca849edc9",
+  email: "teacher@example.com",
+  role: "TEACHER",
+  first_name: "Ada",
+  last_name: "Lovelace",
+  middle_name: null,
+};
+
 afterEach(() => {
   setAccessToken(null);
   vi.unstubAllGlobals();
@@ -56,14 +65,7 @@ describe("auth API contract", () => {
           expires_in: 900,
         }));
       }
-      return Promise.resolve(jsonResponse({
-        id: "8f87f4b3-30ce-4fce-baf0-402ca849edc9",
-        email: "teacher@example.com",
-        role: "TEACHER",
-        first_name: "Ada",
-        last_name: "Lovelace",
-        middle_name: null,
-      }));
+      return Promise.resolve(jsonResponse(currentUser));
     });
     vi.stubGlobal("fetch", request);
 
@@ -76,9 +78,25 @@ describe("auth API contract", () => {
     await expect(authApi.currentUser()).resolves.toMatchObject({
       email: "teacher@example.com",
       role: "TEACHER",
+      email_verified_at: null,
     });
 
     expect(paths).toEqual(["/api/v1/auth/login", "/api/v1/me"]);
+  });
+
+  it.each([
+    ["unverified account", null, null],
+    ["verified UTC timestamp", "2026-12-14T08:30:00Z", "2026-12-14T08:30:00Z"],
+    ["verified offset timestamp", "2026-12-14T12:30:00.123456+04:00", "2026-12-14T12:30:00.123456+04:00"],
+    ["malformed timestamp", "verified", null],
+    ["timestamp without timezone", "2026-12-14T08:30:00", null],
+    ["non-string field", true, null],
+  ])("normalizes the verification status for %s", async (_description, value, expected) => {
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(
+      jsonResponse({ ...currentUser, email_verified_at: value }),
+    ));
+
+    await expect(authApi.currentUser()).resolves.toEqual({ ...currentUser, email_verified_at: expected });
   });
 
   it.each([

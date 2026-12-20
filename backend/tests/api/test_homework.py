@@ -8,14 +8,14 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from conftest import require_test_database_url, session_token
 from fastapi import UploadFile
 from sqlalchemy import delete, func, select
-from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.api.routes.homework import get_homework_storage
 from app.core.config import get_settings
-from app.core.security import TokenService, utc_now
+from app.core.security import utc_now
 from app.db.session import session_factory
 from app.main import app
 from app.models.enums import RelationStatus, RoleCode
@@ -86,12 +86,15 @@ async def account(context: ApiTestContext, role: str) -> tuple[str, str]:
             "role": role,
         },
     )
-    assert response.status_code == 201
+    assert response.status_code == 204
     login = await context.client.post(
         "/api/v1/auth/login", json={"email": email, "password": "StrongPass!123"}
     )
     assert login.status_code == 200
-    return cast(str, response.json()["id"]), cast(str, login.json()["access_token"])
+    token = cast(str, login.json()["access_token"])
+    profile = await context.client.get("/api/v1/me", headers={"Authorization": f"Bearer {token}"})
+    assert profile.status_code == 200
+    return cast(str, profile.json()["id"]), token
 
 
 async def connect(context: ApiTestContext, teacher_token: str, student_token: str) -> None:
@@ -183,6 +186,35 @@ async def test_create_replay_ownership_and_file_download(api_context: ApiTestCon
         "/api/v1/students/me/homework?limit=1", headers=headers(student_token)
     )
     assert listed.json()["total"] == 1
+
+
+async def test_teacher_cumulative_quota_does_not_count_idempotent_retry(
+    api_context: ApiTestContext, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    storage = FakeStorage()
+    app.dependency_overrides[get_homework_storage] = lambda: storage
+    monkeypatch.setattr(get_settings(), "homework_storage_quota_bytes", 10)
+    _, teacher_token = await account(api_context, "TEACHER")
+    student_id, student_token = await account(api_context, "STUDENT")
+    await connect(api_context, teacher_token, student_token)
+    key = str(uuid4())
+
+    form = payload(student_id)
+
+    async def attach(request_key: str) -> httpx.Response:
+        return await api_context.client.post(
+            "/api/v1/homework", headers=headers(teacher_token, request_key),
+            data=form, files=[("files", ("safe.txt", b"fixture", "text/plain"))],
+        )
+
+    first = await attach(key)
+    replayed = await attach(key)
+    exceeded = await attach(str(uuid4()))
+    assert first.status_code == replayed.status_code == 201
+    assert replayed.json()["id"] == first.json()["id"]
+    assert exceeded.status_code == 409
+    assert exceeded.json()["error"]["code"] == "attachment_quota_exceeded"
+    assert len(storage.objects) == 1
 
 
 async def test_other_teacher_cannot_read_assignment(api_context: ApiTestContext) -> None:
@@ -510,10 +542,8 @@ async def test_review_revision_resubmit_history_and_access(api_context: ApiTestC
     other_student.student_profile = StudentProfile()
     api_context.session.add(other_student)
     await api_context.session.commit()
-    other_student_token = (
-        TokenService(get_settings())
-        .create_access_token(user_id=other_student_id, role=RoleCode.STUDENT)
-        .value
+    other_student_token = await session_token(
+        api_context.session, other_student_id, RoleCode.STUDENT
     )
     await connect(api_context, teacher_token, student_token)
     assignment = await api_context.client.post(
@@ -632,10 +662,7 @@ async def test_review_revision_resubmit_history_and_access(api_context: ApiTestC
 
 
 async def test_concurrent_submission_requests_create_one_attempt() -> None:
-    settings = get_settings()
-    assert make_url(settings.database_url).database == "takt_test"
-    assert settings.test_database_url is not None
-    assert make_url(settings.test_database_url).database == "takt_test"
+    require_test_database_url()
     teacher_id, student_id, homework_id, key = uuid4(), uuid4(), uuid4(), uuid4()
     teacher = User(
         id=teacher_id,
@@ -671,12 +698,7 @@ async def test_concurrent_submission_requests_create_one_attempt() -> None:
                     request_fingerprint="0" * 64,
                 )
             )
-            await session.commit()
-        token = (
-            TokenService(settings)
-            .create_access_token(user_id=student_id, role=RoleCode.STUDENT)
-            .value
-        )
+            token = await session_token(session, student_id, RoleCode.STUDENT)
         path = f"/api/v1/homework/{homework_id}/submissions"
         barrier = asyncio.Barrier(2)
         async with (
@@ -719,10 +741,7 @@ async def test_concurrent_submission_requests_create_one_attempt() -> None:
 
 
 async def test_concurrent_review_requests_apply_one_decision() -> None:
-    settings = get_settings()
-    assert settings.test_database_url is not None
-    assert make_url(settings.test_database_url).database == "takt_test"
-    review_engine = create_async_engine(settings.test_database_url, pool_pre_ping=True)
+    review_engine = create_async_engine(require_test_database_url(), pool_pre_ping=True)
     review_sessions = async_sessionmaker(review_engine, expire_on_commit=False, autoflush=False)
     teacher_id, student_id, homework_id, submission_id = uuid4(), uuid4(), uuid4(), uuid4()
     teacher = User(

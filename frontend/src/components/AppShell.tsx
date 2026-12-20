@@ -56,7 +56,7 @@ export function AppShell() {
   };
 
   return (
-    <ToastProvider>
+    <ToastProvider reminderUser={user} onReminderAction={() => { void navigate("/profile/security"); }}>
     <div className="workspace">
       <button
         className="mobile-menu"

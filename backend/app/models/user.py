@@ -2,9 +2,21 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Enum, String, UniqueConstraint, text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Enum,
+    Integer,
+    String,
+    UniqueConstraint,
+    event,
+    inspect,
+    select,
+    text,
+)
 from sqlalchemy.dialects.postgresql import UUID as PostgreSQLUUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 
 from app.db.base import Base
 from app.models.enums import RoleCode
@@ -43,6 +55,9 @@ class User(TimestampMixin, Base):
         DateTime(timezone=True),
         nullable=True,
     )
+    auth_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
 
     profile: Mapped["Profile | None"] = relationship(
         back_populates="user",
@@ -60,3 +75,33 @@ class User(TimestampMixin, Base):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+
+
+@event.listens_for(Session, "before_flush")
+def invalidate_changed_identity(
+    session: Session, _flush_context: object, _instances: object
+) -> None:
+    """Serialize administrative identity edits with auth flows before touching child rows."""
+    from app.core.security import utc_now
+    from app.services.session_revocation import revocation_statements
+
+    users = sorted((obj for obj in session.dirty if isinstance(obj, User)), key=lambda obj: obj.id)
+    for candidate in users:
+        attrs = inspect(candidate).attrs
+        email_changed = attrs.email.history.has_changes()
+        privilege_changed = (
+            attrs.role.history.has_changes() or attrs.is_active.history.has_changes()
+        )
+        if not (email_changed or privilege_changed):
+            continue
+        # Select a column, not the ORM instance, so pending edits survive the lock.
+        current_version = session.execute(
+            select(User.auth_version).where(User.id == candidate.id).with_for_update()
+        ).scalar_one()
+        now = utc_now()
+        if email_changed:
+            candidate.email = candidate.email.strip().lower()
+            candidate.email_verified_at = None
+        candidate.auth_version = max(candidate.auth_version, current_version) + 1
+        for statement in revocation_statements(candidate.id, now):
+            session.execute(statement)

@@ -7,9 +7,11 @@ import { formatCount, formatGrade } from "./progress-format";
 export function ReviewsBlock({
   data,
   action,
+  comparison,
 }: {
   data: ReviewStatisticsDTO;
   action?: ReactNode;
+  comparison?: ReactNode;
 }) {
   return (
     <section className="progress-block" aria-labelledby="progress-reviews-title">
@@ -24,6 +26,7 @@ export function ReviewsBlock({
         <MetricCard label="Оценённых работ" value={formatCount(data.graded_homework)} />
         <MetricCard label="Средняя оценка" value={formatGrade(data.average_grade)} />
       </div>
+      {comparison}
       {action ? <div>{action}</div> : null}
     </section>
   );

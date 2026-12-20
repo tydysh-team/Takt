@@ -26,7 +26,7 @@ Public-only. Поля email/password, Zod validation, submit state, registration
 
 ### `RegisterPage`
 
-Public-only. Имя, фамилия, optional отчество, email, role и password. Timezone в форме и request отсутствует; backend создаёт Profile с `Europe/Moscow`. Role только teacher/student; password — 8..128 символов без complexity rules. `POST /api/v1/auth/register`; success → login с alert. Loading и error встроены в form.
+Public-only. Имя, фамилия, optional отчество, email, role и password. Timezone передаётся по данным браузера. По умолчанию Backend использует `Europe/Moscow`. Доступны роли Teacher и Student и пароль от 8 до 128 символов. Корректный запрос `POST /api/v1/auth/register` ведёт к общему уведомлению на странице входа с доступным восстановлением пароля. Loading и error встроены в form.
 
 ### `DashboardPage`
 
@@ -65,7 +65,7 @@ Student-only. Список использует `GET /teachers`, search, loading
 - `ForbiddenPage` показывается `RoleGate`, когда роль не входит в allowed.
 - `NotFoundPage` обрабатывает неизвестный nested workspace route.
 - `HomePage` ждёт bootstrap и redirect-ит.
-- `PlaceholderPage` используется для раздела «Домашние задания» только как legacy-заглушка; основной сценарий ДЗ работает через `HomeworkPanel`.
+- Маршрут `/homework` загружает `HomeworkPage` и `HomeworkPanel` через динамический импорт.
 
 ## Различия ролей
 

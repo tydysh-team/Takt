@@ -36,7 +36,7 @@ function TeacherProgressContent({
   view: TeacherProgressView;
   onViewChange: (view: TeacherProgressView) => void;
 }) {
-  const summary = useStudentProgress(studentId, period, view === "summary");
+  const summary = useStudentProgress(studentId, period, timezone, view === "summary");
   const statistics = useHomeworkStatistics(studentId, period, view === "homework");
   const active = view === "summary" ? summary : statistics;
 

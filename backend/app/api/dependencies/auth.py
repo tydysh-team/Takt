@@ -13,8 +13,14 @@ from app.core.exceptions import (
     RateLimitExceededError,
 )
 from app.core.invitation_codes import InvitationCodeService
-from app.core.rate_limit import InMemoryRateLimiter, RateLimiter, RateLimitKeyFactory
-from app.core.security import PasswordService, TokenService
+from app.core.rate_limit import (
+    InMemoryRateLimiter,
+    RateLimiter,
+    RateLimitKeyFactory,
+    RateLimitResult,
+)
+from app.core.security import PasswordService, TokenService, utc_now
+from app.core.security_events import identify
 from app.db.session import get_db_session
 from app.models.enums import RoleCode
 from app.models.user import User
@@ -110,8 +116,11 @@ async def get_current_user(
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise AuthenticationRequiredError()
     claims = tokens.decode_access_token(credentials.credentials)
-    user = await UserRepository(session).get_by_id(claims.user_id)
-    if user is None or user.role != claims.role:
+    identify(actor=claims.user_id, session=claims.family_id)
+    user = await UserRepository(session).get_by_active_session(
+        claims.user_id, claims.family_id, utc_now()
+    )
+    if user is None or user.role != claims.role or user.auth_version != claims.auth_version:
         raise AuthenticationRequiredError()
     return user
 
@@ -166,17 +175,20 @@ async def enforce_rate_limit(
     limit: int,
     settings: Settings,
     limiter: RateLimiter,
-) -> None:
+    window_seconds: int | None = None,
+) -> RateLimitResult:
     client_ip = request.client.host if request.client is not None else "unknown"
-    subject_key = RateLimitKeyFactory(
-        settings.rate_limit_hmac_key.get_secret_value()
-    ).for_ip(client_ip)
+    subject_key = RateLimitKeyFactory(settings.rate_limit_hmac_key.get_secret_value()).for_ip(
+        client_ip
+    )
     result = await limiter.check(
         scope=scope,
         subject_key=subject_key,
         limit=limit,
-        window_seconds=settings.rate_limit_window_seconds,
+        window_seconds=(
+            settings.rate_limit_window_seconds if window_seconds is None else window_seconds
+        ),
     )
     if not result.allowed:
         raise RateLimitExceededError(retry_after=result.retry_after)
-
+    return result

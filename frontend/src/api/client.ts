@@ -2,6 +2,7 @@ import { environment } from "../shared/config/environment";
 import { apiSettings } from "../shared/config/api-settings";
 import { resolveApiUrl } from "../shared/config/api-url";
 
+import { withIndexedDbAuthCookieLock } from "./auth-cookie-lock";
 import type { AccessTokenResponse, ApiErrorEnvelope } from "./types";
 
 export interface ApiErrorDetail {
@@ -15,14 +16,16 @@ export class ApiError extends Error {
   readonly status: number;
   readonly details: ApiErrorDetail[];
   readonly context: Record<string, unknown> | null;
+  readonly retryAfter: number | null;
 
-  constructor(code: string, message: string, status: number, details: ApiErrorDetail[] = [], context: Record<string, unknown> | null = null) {
+  constructor(code: string, message: string, status: number, details: ApiErrorDetail[] = [], context: Record<string, unknown> | null = null, retryAfter: number | null = null) {
     super(message);
     this.name = "ApiError";
     this.code = code;
     this.status = status;
     this.details = details;
     this.context = context;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -34,7 +37,7 @@ interface RequestOptions {
   authenticated?: boolean;
   retryAfterRefresh?: boolean;
   csrf?: boolean;
-  responseType?: "blob";
+  responseType?: "blob" | "raw";
 }
 
 let accessToken: string | null = null;
@@ -83,6 +86,8 @@ function isErrorEnvelope(value: unknown): value is ApiErrorEnvelope {
 }
 
 async function responseError(response: Response): Promise<ApiError> {
+  const retrySeconds = Number(response.headers.get("Retry-After"));
+  const retryAfter = Number.isFinite(retrySeconds) && retrySeconds > 0 ? Math.ceil(retrySeconds) : null;
   let payload: unknown;
   try {
     payload = await response.json();
@@ -97,6 +102,7 @@ async function responseError(response: Response): Promise<ApiError> {
       response.status,
       payload.error.details ?? [],
       payload.error.context ?? null,
+      retryAfter,
     );
   }
 
@@ -104,6 +110,9 @@ async function responseError(response: Response): Promise<ApiError> {
     response.status === 401 ? "authentication_required" : "request_failed",
     "Не удалось выполнить запрос. Попробуйте ещё раз.",
     response.status,
+    [],
+    null,
+    retryAfter,
   );
 }
 
@@ -139,9 +148,16 @@ async function execute<T>(path: string, options: RequestOptions): Promise<T> {
   }
 
   if (!response.ok) throw await responseError(response);
+  if (options.responseType === "raw") return response as T;
   if (response.status === 204) return undefined as T;
   if (options.responseType === "blob") return (await response.blob()) as T;
   return (await response.json()) as T;
+}
+
+export function withAuthCookieLock<T>(task: (signal?: AbortSignal) => Promise<T>): Promise<T> {
+  const name = "takt:auth-cookies:" + environment.apiBaseUrl;
+  const locks = typeof navigator === "undefined" ? undefined : (navigator as Partial<Navigator>).locks;
+  return locks ? locks.request(name, () => task()) : withIndexedDbAuthCookieLock(name, task);
 }
 
 export async function refreshAccessToken(): Promise<string> {
@@ -149,12 +165,13 @@ export async function refreshAccessToken(): Promise<string> {
 
   const generationAtStart = tokenGeneration;
 
-  refreshRequest = execute<AccessTokenResponse>("/auth/refresh", {
+  refreshRequest = withAuthCookieLock((signal) => execute<AccessTokenResponse>("/auth/refresh", {
+    ...(signal && { signal }),
     method: "POST",
     authenticated: false,
     retryAfterRefresh: false,
     csrf: true,
-  })
+  }))
     .then((response) => {
       if (generationAtStart === tokenGeneration) setAccessToken(response.access_token);
       return response.access_token;
@@ -203,7 +220,6 @@ export function readableError(error: unknown): string {
     invalid_credentials: "Неверный email или пароль.",
     current_password_invalid: "Неверный текущий пароль.",
     password_unchanged: "Новый пароль должен отличаться от текущего.",
-    email_already_registered: "Пользователь с таким email уже зарегистрирован.",
     rate_limit_exceeded: "Слишком много попыток. Повторите позже.",
     invitation_invalid: "Код недействителен, истёк или уже использован.",
     invitation_not_active: "Приглашение больше не активно.",

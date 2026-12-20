@@ -17,6 +17,7 @@ from app.core.config import Settings
 from app.core.exceptions import (
     AuthenticationRequiredError,
     CurrentPasswordInvalidError,
+    ForbiddenError,
     MfaAlreadyEnabledError,
     MfaChallengeInvalidError,
     MfaConfigurationError,
@@ -25,10 +26,12 @@ from app.core.exceptions import (
     MfaSetupExpiredError,
 )
 from app.core.security import PasswordService, utc_now
+from app.core.security_events import set_reason
+from app.models.enums import RoleCode
 from app.models.mfa import MfaBackupCode, MfaChallenge, UserTotp
 from app.models.user import User
-from app.repositories.refresh_sessions import RefreshSessionRepository
 from app.repositories.users import UserRepository
+from app.services.session_revocation import revoke_account_access
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,7 +53,6 @@ class MfaService:
         self._settings = settings
         self._passwords = passwords
         self._users = UserRepository(session)
-        self._refresh = RefreshSessionRepository(session)
 
     def _fernet(self) -> Fernet:
         key = self._settings.totp_encryption_key
@@ -93,6 +95,15 @@ class MfaService:
     async def is_enabled(self, user_id: UUID) -> bool:
         state = await self._state(user_id)
         return state is not None and state.enabled_at is not None
+
+    async def verify_admin_factor(self, user: User, code: str) -> bool:
+        """Verify and consume a factor after the caller has locked the user."""
+        state = await self._state(user.id, lock=True)
+        return bool(
+            state is not None
+            and state.enabled_at is not None
+            and await self._verify_code(user.id, state, code, utc_now())
+        )
 
     def create_challenge(self, user_id: UUID) -> MfaChallengeResult:
         # A broken/missing key must never make an MFA account fall back to password-only.
@@ -138,7 +149,7 @@ class MfaService:
 
     async def confirm_setup(self, user_id: UUID, code: str) -> list[str]:
         try:
-            await self._locked_user(user_id)
+            user = await self._locked_user(user_id)
             state = await self._state(user_id, lock=True)
             if state is None or state.pending_secret is None or state.pending_expires_at is None:
                 raise MfaSetupExpiredError()
@@ -158,7 +169,7 @@ class MfaService:
             state.pending_expires_at = None
             state.enabled_at = now
             codes = await self._replace_backup_codes(user_id)
-            await self._refresh.revoke_user(user_id, now)
+            await revoke_account_access(self._session, user, now)
             await self._session.commit()
             return codes
         except MfaSetupExpiredError:
@@ -177,7 +188,10 @@ class MfaService:
             raise MfaChallengeInvalidError()
         user = await self._locked_user(challenge.user_id)
         challenge = await self._session.scalar(
-            select(MfaChallenge).where(MfaChallenge.id == challenge.id).with_for_update()
+            select(MfaChallenge)
+            .where(MfaChallenge.id == challenge.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         now = utc_now()
         if (
@@ -200,6 +214,8 @@ class MfaService:
     async def disable(self, user_id: UUID, password: str, code: str) -> None:
         try:
             user = await self._locked_user(user_id)
+            if user.role == RoleCode.ADMIN:
+                raise ForbiddenError()
             self._verify_password(user, password)
             state = await self._state(user_id, lock=True)
             if state is None or state.enabled_at is None:
@@ -210,9 +226,8 @@ class MfaService:
             await self._session.execute(
                 delete(MfaBackupCode).where(MfaBackupCode.user_id == user_id)
             )
-            await self._session.execute(delete(MfaChallenge).where(MfaChallenge.user_id == user_id))
             await self._session.delete(state)
-            await self._refresh.revoke_user(user_id, now)
+            await revoke_account_access(self._session, user, now)
             await self._session.commit()
         except Exception:
             await self._session.rollback()
@@ -225,9 +240,11 @@ class MfaService:
             state = await self._state(user_id, lock=True)
             if state is None or state.enabled_at is None:
                 raise MfaNotEnabledError()
-            if not await self._verify_code(user_id, state, code, utc_now()):
+            now = utc_now()
+            if not await self._verify_code(user_id, state, code, now):
                 raise MfaInvalidCodeError()
             codes = await self._replace_backup_codes(user_id)
+            await revoke_account_access(self._session, user, now)
             await self._session.commit()
             return codes
         except Exception:
@@ -265,6 +282,7 @@ class MfaService:
         if backup is None:
             return False
         backup.consumed_at = now
+        set_reason("recovery_code")
         return True
 
     @staticmethod

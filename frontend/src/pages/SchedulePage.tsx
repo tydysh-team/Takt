@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Temporal } from "@js-temporal/polyfill";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { ApiError, readableError } from "../api/client";
 import { invalidateLessonRelated } from "../api/invalidation";
@@ -16,7 +16,8 @@ import { LessonTimePicker } from "../features/lessons/LessonTimePicker";
 import { formatLessonDate, lessonFormErrors, parseLessonDate } from "../features/lessons/lesson-form-validation";
 import { Alert, ErrorState, LoadingState } from "../components/ui/Feedback";
 import { useAuth } from "../features/auth/auth-context";
-import { LessonParticipants, participantIds, groupLabel } from "../features/lessons/LessonParticipants";
+import { LessonParticipants } from "../features/lessons/LessonParticipants";
+import { groupLabel, participantIds } from "../features/lessons/lesson-participants";
 import { LessonCreateForm, type StudentPickerState } from "../features/lessons/LessonCreateForm";
 import { lessonActions } from "../features/lessons/lesson-actions";
 import { describeSeriesConflicts, findLessonConflicts, formatConflictRange, seriesConflictCandidates } from "../features/lessons/conflict-check";
@@ -37,6 +38,8 @@ import type {
 } from "../api/types";
 import { dayStartUtc, formatLessonDateTime, formatLessonTime, lessonStartUtc, localDate, weekDays } from "../shared/lesson-time";
 import { DEFAULT_TIMEZONE } from "../shared/timezones";
+import { periodFromSearch, periodSearch } from "../features/progress/period-url";
+import { formatPeriodLabel } from "../features/progress/progress-format";
 
 const monthNames = ["янв.", "февр.", "марта", "апр.", "мая", "июня", "июля", "авг.", "сент.", "окт.", "нояб.", "дек."];
 const dayNames = ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"];
@@ -49,19 +52,11 @@ function createWeekDays(now: string, offset: number, timezone: string) {
   }));
 }
 
-function timeToMinutes(time: string) {
-  const [hours = 0, minutes = 0] = time.split(":").map(Number);
-  return hours * 60 + minutes;
-}
-
 function safeDuration(value: unknown): number { return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 60; }
 
 const CALENDAR_MINUTE_PX = 1.7;
 const HOUR_HEIGHT = `${String(60 * CALENDAR_MINUTE_PX)}px` as const;
-function lessonGridPosition(time: string, durationMinutes: number, calendarStartMinutes: number) {
-  const [start] = time.split(" — ");
-  let startMinutes = timeToMinutes(start ?? "08:00");
-  if (startMinutes < calendarStartMinutes) startMinutes += 24 * 60;
+function lessonGridPosition(startMinutes: number, durationMinutes: number, calendarStartMinutes: number) {
   return {
     row: Math.max(2, Math.floor((startMinutes - calendarStartMinutes) / 60) + 2),
     offset: (startMinutes % 60) * CALENDAR_MINUTE_PX,
@@ -153,6 +148,8 @@ export function SchedulePage({ viewedTeacher, viewedStudent }: SchedulePageProps
     ...(viewedStudent ? { student: viewedStudent } : {}),
   }), [viewedTeacher, viewedStudent]);
   const selectedPerson = viewedTeacher ?? viewedStudent;
+  const [search] = useSearchParams();
+  const period = !selectedPerson && user?.role === "STUDENT" ? periodFromSearch(search) : null;
   const presentation = schedulePresentation(user?.role, viewContext);
   const [selectedDay, setSelectedDay] = useState(0);
   const [weekOffset, setWeekOffset] = useState(0);
@@ -199,7 +196,7 @@ export function SchedulePage({ viewedTeacher, viewedStudent }: SchedulePageProps
   const profile = useQuery({ queryKey: queryKeys.profile, queryFn: api.profile, enabled: Boolean(user) });
   const timezone = profile.data?.timezone ?? DEFAULT_TIMEZONE;
   const days = useMemo(() => createWeekDays(now, weekOffset, timezone), [now, weekOffset, timezone]);
-  const lessonFilters = useMemo(() => {
+  const weekFilters = useMemo(() => {
     const first = days[0];
     const last = days[6];
     if (!first || !last) throw new Error("Calendar week is incomplete");
@@ -209,6 +206,7 @@ export function SchedulePage({ viewedTeacher, viewedStudent }: SchedulePageProps
     };
   }, [days, timezone]);
 
+  const lessonFilters = period ?? weekFilters;
   const lessons = useQuery<LessonReadDTO[] | PersonScheduleItem[]>({
     queryKey: selectedPerson
       ? queryKeys.personSchedule(user?.role ?? "unknown", selectedPerson.id, lessonFilters.date_from, lessonFilters.date_to)
@@ -224,8 +222,8 @@ export function SchedulePage({ viewedTeacher, viewedStudent }: SchedulePageProps
   });
   const nextLessonQuery = useQuery({
     queryKey: queryKeys.nextLesson,
-    queryFn: () => api.searchLessons(),
-    enabled: Boolean(user && profile.data && !selectedPerson),
+    queryFn: api.nextLesson,
+    enabled: Boolean(user && profile.data && !selectedPerson && !period),
     retry: false,
     staleTime: 30_000,
     refetchInterval: 30_000,
@@ -255,18 +253,12 @@ export function SchedulePage({ viewedTeacher, viewedStudent }: SchedulePageProps
     setCreateTimeError(null);
     setCheckingConflicts(true);
     try {
-      if (formPayload.recurrence) {
-        const basePayload = {
-          ...(formPayload.student_ids ? { student_ids: formPayload.student_ids } : { student_id: formPayload.student_id! }),
-          title: formPayload.title,
-          ...(formPayload.description !== undefined ? { description: formPayload.description } : {}),
-          starts_at: formPayload.starts_at,
-          duration_minutes: formPayload.duration_minutes,
-        };
+      const { recurrence, ...basePayload } = formPayload;
+      if (recurrence) {
         const payload: LessonSeriesPayload = {
           ...basePayload,
           recurrence: "weekly",
-          count: formPayload.recurrence.count,
+          count: recurrence.count,
           confirm_conflict,
         };
         try {
@@ -281,7 +273,7 @@ export function SchedulePage({ viewedTeacher, viewedStudent }: SchedulePageProps
           } else throw error;
         }
       } else {
-        await api.createLesson({ ...formPayload, confirm_conflict });
+        await api.createLesson({ ...basePayload, confirm_conflict });
         setCreateOpen(false);
         notify("Занятие успешно создано");
         await invalidateLessonRelated(queryClient, "TEACHER", formPayload.student_ids ?? formPayload.student_id);
@@ -427,12 +419,12 @@ export function SchedulePage({ viewedTeacher, viewedStudent }: SchedulePageProps
   );
 
   const visibleLessons = useMemo(() => displayedItems
-    .filter((lesson) => localDate(lesson.starts_at, timezone) === selectedDate)
-    .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at) || a.id.localeCompare(b.id)), [displayedItems, selectedDate, timezone]);
+    .filter((lesson) => period !== null || localDate(lesson.starts_at, timezone) === selectedDate)
+    .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at) || a.id.localeCompare(b.id)), [displayedItems, period, selectedDate, timezone]);
   const selectedSummary = displayedItems.find((lesson): lesson is LessonReadDTO & { type: "lesson" } => lesson.type === "lesson" && lesson.id === selectedCalendarLessonId) ?? null;
   const lessonDetails = useQuery({
     queryKey: ["lessons", "detail", selectedCalendarLessonId],
-    queryFn: () => api.lesson(selectedCalendarLessonId!),
+    queryFn: selectedCalendarLessonId ? () => api.lesson(selectedCalendarLessonId) : skipToken,
     enabled: Boolean(selectedCalendarLessonId && (selectedSummary?.participant_count ?? 1) > 1),
   });
   const selectedCalendarLesson = lessonDetails.data?.id === selectedCalendarLessonId ? lessonDetails.data : selectedSummary;
@@ -441,14 +433,16 @@ export function SchedulePage({ viewedTeacher, viewedStudent }: SchedulePageProps
     : false;
   const overlappingLessonIds = useMemo(() => {
     const active = visibleLessons.filter((lesson) => scheduleItemStatus(lesson) !== "cancelled");
-    return new Set(active.filter((lesson) => findLessonConflicts({ startsAt: lesson.starts_at, durationMinutes: lesson.duration_minutes }, active.map((item) => ({ id: item.id, title: scheduleItemTitle(item), startsAt: item.starts_at, durationMinutes: item.duration_minutes })), lesson.id).length > 0).map((lesson) => lesson.id));
+    return new Set(groupLessonStacks(active)
+      .filter((stack) => stack.lessons.length > 1)
+      .flatMap((stack) => stack.lessons.map((lesson) => lesson.id)));
   }, [visibleLessons]);
 
-  const nextLesson = useMemo(() => (selectedPerson
+  const nextLesson = selectedPerson
     ? visibleItems
-    : scheduleCalendarItems(filterLessonsForSchedule(nextLessonQuery.data ?? [], user?.role, viewContext, user?.id)))
-    .filter((lesson) => scheduleItemStatus(lesson) === "planned")
-    .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at))[0] ?? null, [nextLessonQuery.data, user?.role, user?.id, viewContext, selectedPerson, visibleItems]);
+      .filter((lesson) => scheduleItemStatus(lesson) === "planned")
+      .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at))[0] ?? null
+    : nextLessonQuery.data ? { ...nextLessonQuery.data, type: "lesson" as const } : null;
   const calendarBounds = useMemo(() => {
     const starts = displayedItems.map((lesson) => {
       const local = Temporal.Instant.from(lesson.starts_at).toZonedDateTimeISO(timezone);
@@ -465,19 +459,29 @@ export function SchedulePage({ viewedTeacher, viewedStudent }: SchedulePageProps
   const selectedStatus = selectedCalendarLesson ? lessonStatus(selectedCalendarLesson) : null;
   const selectedActions = lessonActions(selectedStatus, isTeacher);
 
+  const heading = <PageHeader
+    eyebrow="Расписание"
+    title={presentation.title}
+    description={period ? "Занятия за период, выбранный в прогрессе." : presentation.description}
+    action={period
+      ? <Link className="back-link schedule-context-link" to={"/progress?" + periodSearch(period)}>К моему прогрессу</Link>
+      : presentation.showPersonalScheduleLink
+        ? <Link className="back-link schedule-context-link" to="/schedule">К моему расписанию</Link>
+        : undefined}
+  />;
   if (profile.isLoading) return <LoadingState label="Загружаем часовой пояс…" />;
   if (profile.isError && !profile.data) return <ErrorState message={readableError(profile.error)} onRetry={() => { void profile.refetch(); }} />;
   // A failed schedule request must never fall through to the "successful empty
   // schedule" UI: hide the calendar, summary and counters until it succeeds.
   if (lessons.isLoading) {
     return <>
-      <PageHeader eyebrow="Расписание" title={presentation.title} description={presentation.description} action={presentation.showPersonalScheduleLink ? <Link className="back-link schedule-context-link" to="/schedule">К моему расписанию</Link> : undefined} />
+      {heading}
       <LoadingState label="Загружаем расписание…" />
     </>;
   }
   if (lessons.isError && !lessons.data) {
     return <>
-      <PageHeader eyebrow="Расписание" title={presentation.title} description={presentation.description} action={presentation.showPersonalScheduleLink ? <Link className="back-link schedule-context-link" to="/schedule">К моему расписанию</Link> : undefined} />
+      {heading}
       <ErrorState message={readableError(lessons.error)} onRetry={() => { void lessons.refetch(); }} />
     </>;
   }
@@ -485,14 +489,14 @@ export function SchedulePage({ viewedTeacher, viewedStudent }: SchedulePageProps
   return <>
     {profile.isError || lessons.isError ? <Alert tone="error">Не удалось обновить расписание. <button type="button" onClick={() => { if (profile.isError) void profile.refetch(); if (lessons.isError) void lessons.refetch(); }}>Повторить</button></Alert> : null}
     <div className="schedule-page-heading">
-      <PageHeader eyebrow="Расписание" title={presentation.title} description={presentation.description} action={presentation.showPersonalScheduleLink ? <Link className="back-link schedule-context-link" to="/schedule">К моему расписанию</Link> : undefined} />
+      {heading}
       <div className="schedule-summary-grid">
-        <Card className="summary-card"><span>Занятий на неделе</span><strong>{scheduledLessonCount}</strong><small>{selectedPerson ? "в расписании выбранного человека" : isTeacher ? "запланировано вами" : "в вашем расписании"}</small></Card>
-        <Card className="summary-card summary-card--accent"><span>Ближайшее занятие</span><strong>{nextLessonQuery.isLoading ? "Загружаем…" : nextLessonQuery.isError && !nextLessonQuery.data ? "Не удалось загрузить" : nextLesson ? formatLessonDateTime(nextLesson.starts_at, timezone) : "Нет занятий"}</strong><small>{nextLessonQuery.isError ? <button className="summary-card__retry" type="button" onClick={() => { void nextLessonQuery.refetch(); }}>Повторить</button> : nextLesson ? nextLesson.type === "busy" ? "Занят" : `${nextLesson.title} — ${isTeacher && (nextLesson.participant_count ?? 1) > 1 ? groupLabel(nextLesson) : personName(isTeacher ? nextLesson.student : nextLesson.teacher)}` : "Пока занятий нет"}</small></Card>
+        <Card className="summary-card"><span>{period ? "Занятий за период" : "Занятий на неделе"}</span><strong>{period ? visibleItems.length : scheduledLessonCount}</strong><small>{selectedPerson ? "в расписании выбранного человека" : isTeacher ? "запланировано вами" : "в вашем расписании"}</small></Card>
+        {!period ? <Card className="summary-card summary-card--accent"><span>Ближайшее занятие</span><strong>{nextLessonQuery.isLoading ? "Загружаем…" : nextLessonQuery.isError && !nextLessonQuery.data ? "Не удалось загрузить" : nextLesson ? formatLessonDateTime(nextLesson.starts_at, timezone) : "Нет занятий"}</strong><small>{nextLessonQuery.isError ? <button className="summary-card__retry" type="button" onClick={() => { void nextLessonQuery.refetch(); }}>Повторить</button> : nextLesson ? nextLesson.type === "busy" ? "Занят" : `${nextLesson.title} — ${isTeacher && (nextLesson.participant_count ?? 1) > 1 ? groupLabel(nextLesson) : personName(isTeacher ? nextLesson.student : nextLesson.teacher)}` : "Пока занятий нет"}</small></Card> : null}
       </div>
     </div>
-    <div className="schedule-controls"><div className="schedule-view-actions"><div className="schedule-week-switcher"><button className="icon-button control-icon-button schedule-week-button" type="button" aria-label="Предыдущая неделя" onClick={() => { setWeekOffset((value) => value - 1); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6" /></svg></button><strong>{weekLabel}</strong><button className="icon-button control-icon-button schedule-week-button" type="button" aria-label="Следующая неделя" onClick={() => { setWeekOffset((value) => value + 1); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 6 6 6-6 6" /></svg></button></div><div className="schedule-view-toggle"><button className={view === "week" ? "schedule-view-toggle--active" : ""} type="button" onClick={() => { setView("week"); }}>Неделя</button><button className={view === "list" ? "schedule-view-toggle--active" : ""} type="button" onClick={() => { setView("list"); }}>Список</button></div><label className="schedule-cancelled-toggle"><input type="checkbox" checked={showCancelled} onChange={(event) => { setShowCancelled(event.target.checked); }} /> Отменённые</label>{isTeacher ? <button className="button button--primary" type="button" onClick={() => { setCreateOpen(true); }}>＋ Создать занятие</button> : null}</div></div>
-    {view === "week" ? <Card className="schedule-calendar-card"><div className="schedule-calendar" style={{ "--schedule-hours": calendarBounds.hourCount, "--schedule-hour-height": HOUR_HEIGHT, gridTemplateColumns: "64px repeat(7, minmax(112px, 1fr))", gridTemplateRows: `48px repeat(${String(calendarBounds.hourCount)}, ${HOUR_HEIGHT})` } as CSSProperties}><div className="schedule-calendar__corner">Время</div>{days.map((day, index) => <button key={day.iso} type="button" className={selectedDay === index ? "schedule-calendar__day schedule-calendar__day--active" : "schedule-calendar__day"} onClick={() => { setSelectedDay(index); }}><strong>{dayNames[index]}</strong><span>{day.date}</span></button>)}{Array.from({ length: calendarBounds.hourCount }, (_, index) => <div className="schedule-calendar__hour" style={{ gridRow: index + 2 }} key={`hour-${String(index)}`}>{String((calendarBounds.startMinutes / 60 + index) % 24).padStart(2, "0")}:00</div>)}{Array.from({ length: calendarBounds.hourCount * 7 }, (_, index) => <div className="schedule-calendar__cell" style={{ gridColumn: (index % 7) + 2, gridRow: Math.floor(index / 7) + 2 }} key={`cell-${String(index)}`} />)}{days.map((day, dayIndex) => {
+    <div className="schedule-controls"><div className="schedule-view-actions">{period ? <Link className="back-link" to="/schedule">К недельному расписанию</Link> : <><div className="schedule-week-switcher"><button className="icon-button control-icon-button schedule-week-button" type="button" aria-label="Предыдущая неделя" onClick={() => { setWeekOffset((value) => value - 1); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6" /></svg></button><strong>{weekLabel}</strong><button className="icon-button control-icon-button schedule-week-button" type="button" aria-label="Следующая неделя" onClick={() => { setWeekOffset((value) => value + 1); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 6 6 6-6 6" /></svg></button></div><div className="schedule-view-toggle"><button className={view === "week" ? "schedule-view-toggle--active" : ""} type="button" onClick={() => { setView("week"); }}>Неделя</button><button className={view === "list" ? "schedule-view-toggle--active" : ""} type="button" onClick={() => { setView("list"); }}>Список</button></div></>}<label className="schedule-cancelled-toggle"><input type="checkbox" checked={showCancelled} onChange={(event) => { setShowCancelled(event.target.checked); }} /> Отменённые</label>{isTeacher ? <button className="button button--primary" type="button" onClick={() => { setCreateOpen(true); }}>＋ Создать занятие</button> : null}</div></div>
+    {!period && view === "week" ? <Card className="schedule-calendar-card"><div className="schedule-calendar" style={{ "--schedule-hours": calendarBounds.hourCount, "--schedule-hour-height": HOUR_HEIGHT, gridTemplateColumns: "64px repeat(7, minmax(112px, 1fr))", gridTemplateRows: `48px repeat(${String(calendarBounds.hourCount)}, ${HOUR_HEIGHT})` } as CSSProperties}><div className="schedule-calendar__corner">Время</div>{days.map((day, index) => <button key={day.iso} type="button" className={selectedDay === index ? "schedule-calendar__day schedule-calendar__day--active" : "schedule-calendar__day"} onClick={() => { setSelectedDay(index); }}><strong>{dayNames[index]}</strong><span>{day.date}</span></button>)}{Array.from({ length: calendarBounds.hourCount }, (_, index) => <div className="schedule-calendar__hour" style={{ gridRow: index + 2 }} key={`hour-${String(index)}`}>{String((calendarBounds.startMinutes / 60 + index) % 24).padStart(2, "0")}:00</div>)}{Array.from({ length: calendarBounds.hourCount * 7 }, (_, index) => <div className="schedule-calendar__cell" style={{ gridColumn: (index % 7) + 2, gridRow: Math.floor(index / 7) + 2 }} key={`cell-${String(index)}`} />)}{days.map((day, dayIndex) => {
   const dayLessons = displayedItems.filter((lesson) => localDate(lesson.starts_at, timezone) === day.iso);
   const stacks = groupLessonStacks(dayLessons);
   return stacks.map((stack) => {
@@ -505,7 +509,8 @@ export function SchedulePage({ viewedTeacher, viewedStudent }: SchedulePageProps
     const primaryId = info.countedLessons[0]?.id ?? first.id;
     const duration = stackDurationMinutes(stack);
     const range = stackTimeRange(stack.lessons, timezone);
-    const position = lessonGridPosition(range, duration, calendarBounds.startMinutes);
+    const start = Temporal.Instant.fromEpochMilliseconds(stack.start).toZonedDateTimeISO(timezone);
+    const position = lessonGridPosition(start.hour * 60 + start.minute, duration, calendarBounds.startMinutes);
     const selected = !isGroup && selectedCalendarLessonId === first.id;
     const shortLesson = duration < 45;
     const openStack = () => {
@@ -609,7 +614,7 @@ export function SchedulePage({ viewedTeacher, viewedStudent }: SchedulePageProps
       <span className="schedule-card-help" aria-hidden="true">?</span>
     </article>;
   });
-})}</div></Card> : <Card className="schedule-list-view"><div className="schedule-list-days" role="tablist" aria-label="Дни недели">{days.map((day, index) => <button key={`list-${day.iso}`} type="button" role="tab" aria-selected={selectedDay === index} className={selectedDay === index ? "schedule-day schedule-day--active" : "schedule-day"} onClick={() => { setSelectedDay(index); }}><span>{day.short}</span><strong>{day.date.split(" ")[0]}</strong><small>{day.date.split(" ")[1]}</small></button>)}</div><div className="schedule-list"><div className="schedule-list-day-heading"><strong>{dayNames[selectedDay]}</strong><span>{days[selectedDay]?.date}</span></div>{visibleLessons.length ? visibleLessons.map((lesson) => {
+})}</div></Card> : <Card className="schedule-list-view">{!period ? <div className="schedule-list-days" role="tablist" aria-label="Дни недели">{days.map((day, index) => <button key={`list-${day.iso}`} type="button" role="tab" aria-selected={selectedDay === index} className={selectedDay === index ? "schedule-day schedule-day--active" : "schedule-day"} onClick={() => { setSelectedDay(index); }}><span>{day.short}</span><strong>{day.date.split(" ")[0]}</strong><small>{day.date.split(" ")[1]}</small></button>)}</div> : null}<div className="schedule-list"><div className="schedule-list-day-heading">{period ? <strong>{formatPeriodLabel(period, timezone)}</strong> : <><strong>{dayNames[selectedDay]}</strong><span>{days[selectedDay]?.date}</span></>}</div>{visibleLessons.length ? visibleLessons.map((lesson) => {
   if (lesson.type === "busy") return <article className="lesson-card lesson-card--busy" key={lesson.id} aria-label={`Занят. ${formatLessonTime(lesson.starts_at, lesson.duration_minutes, timezone)}`}>
     <time>{formatLessonTime(lesson.starts_at, lesson.duration_minutes, timezone)}</time>
     <div><strong>Занят</strong></div>
@@ -618,11 +623,11 @@ export function SchedulePage({ viewedTeacher, viewedStudent }: SchedulePageProps
   const overlapping = overlappingLessonIds.has(lesson.id);
   return <article role="button" tabIndex={0} title="Нажмите, чтобы открыть описание занятия" aria-label={`${lesson.title}. Статус: ${statusLabels[lessonStatus(lesson)]}. Показать детали`} className={`lesson-card lesson-card--${subjectTone(lesson.title)} lesson-card--status-${lessonStatus(lesson)}${overlapping ? " lesson-card--overlap" : ""}${cancelled ? " lesson-card--cancelled" : ""}`} key={lesson.id} onClick={() => { setSelectedCalendarLessonId(lesson.id); }} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelectedCalendarLessonId(lesson.id); } }}>
     <time>{formatLessonTime(lesson.starts_at, lesson.duration_minutes, timezone)}</time>
-    <div><strong>{lesson.title}</strong><span>{isTeacher ? (lesson.participant_count ?? 1) > 1 ? groupLabel(lesson) : `Ученик: ${personName(lesson.student)}` : `Преподаватель: ${personName(lesson.teacher)}${(lesson.participant_count ?? 1) > 1 ? " · Групповое занятие" : ""}`}</span></div>
+    <div><strong>{lesson.title}</strong>{period ? <span>{formatLessonDateTime(lesson.starts_at, timezone)}</span> : null}<span>{isTeacher ? (lesson.participant_count ?? 1) > 1 ? groupLabel(lesson) : `Ученик: ${personName(lesson.student)}` : `Преподаватель: ${personName(lesson.teacher)}${(lesson.participant_count ?? 1) > 1 ? " · Групповое занятие" : ""}`}</span></div>
     {cancelled ? <small className="lesson-cancelled-badge">Отменено</small> : overlapping ? <small className="lesson-overlap-badge">Пересечение</small> : <small className="schedule-status-label">{statusLabels[lessonStatus(lesson)]}</small>}
     <span className="schedule-card-help" aria-hidden="true">?</span>
   </article>;
-}) : <div className="schedule-empty">{selectedPerson ? "В Takt нет занятий на этот день" : "На этот день занятий нет"}</div>}</div></Card>}
+}) : <div className="schedule-empty">{period ? "За выбранный период занятий нет" : selectedPerson ? "В Takt нет занятий на этот день" : "На этот день занятий нет"}</div>}</div></Card>}
 
     {/* ── Lesson details ─────────────────────────────────────────────── */}
     <Dialog open={Boolean(selectedCalendarLesson)} title={selectedCalendarLesson?.title ?? "Детали занятия"} description="Подробная информация о занятии" onClose={() => { setSelectedCalendarLessonId(null); }}>
@@ -632,7 +637,7 @@ export function SchedulePage({ viewedTeacher, viewedStudent }: SchedulePageProps
         <div><dt>Преподаватель</dt><dd>{personFullName(selectedCalendarLesson.teacher)}</dd></div>
         <div><dt>Название</dt><dd>{selectedCalendarLesson.title}</dd></div>
         {(selectedCalendarLesson.participant_count ?? 1) > 1 ? <div><dt>Длительность</dt><dd>{selectedCalendarLesson.duration_minutes} минут</dd></div> : null}
-        <div><dt>Время</dt><dd>{formatLessonDateTime(selectedCalendarLesson.starts_at, timezone)} — {formatLessonTime(selectedCalendarLesson.starts_at, selectedCalendarLesson.duration_minutes, timezone).split(" — ")[1]}</dd></div>
+        <div><dt>Время</dt><dd>{formatLessonDateTime(selectedCalendarLesson.starts_at, timezone, true)}, {formatLessonTime(selectedCalendarLesson.starts_at, selectedCalendarLesson.duration_minutes, timezone)}</dd></div>
         {selectedLessonHasConflict ? <div><dt>Расписание</dt><dd><span className="lesson-overlap-badge">Пересекается с другим занятием</span></dd></div> : null}
         <div><dt>Статус</dt><dd>{selectedStatus === null ? "Статус неизвестен" : statusLabels[selectedStatus]}</dd></div>
         {!isTeacher || (selectedCalendarLesson.participant_count ?? 1) === 1 ? <div><dt>Посещение</dt><dd>{lessonAttendanceLabel(selectedCalendarLesson)}</dd></div> : null}

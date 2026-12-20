@@ -124,6 +124,24 @@ async def person_schedule(
 
 
 @router.get(
+    "/next",
+    response_model=LessonReadDTO | None,
+    summary="Get the next planned lesson for the current teacher or student",
+)
+async def get_next_lesson(
+    user: Annotated[User, Depends(get_current_active_user)],
+    service: Annotated[LessonService, Depends(get_lesson_service)],
+) -> LessonReadDTO | None:
+    now = utc_now()
+    record = await service.next_planned(user, now=now)
+    if record is None:
+        return None
+    return lesson_record_to_dto(
+        record, now, student_id=user.id if user.role == RoleCode.STUDENT else None
+    )
+
+
+@router.get(
     "/{lesson_id}",
     response_model=LessonReadDTO,
     summary="Get an accessible lesson",

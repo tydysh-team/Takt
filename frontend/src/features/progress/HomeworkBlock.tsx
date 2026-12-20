@@ -7,9 +7,11 @@ import { formatCount, formatPercent } from "./progress-format";
 export function HomeworkBlock({
   data,
   action,
+  comparison,
 }: {
   data: HomeworkStatisticsDTO;
   action?: ReactNode;
+  comparison?: ReactNode;
 }) {
   return (
     <section className="progress-block" aria-labelledby="progress-homework-title">
@@ -27,6 +29,7 @@ export function HomeworkBlock({
         <MetricCard label="Сдано с опозданием" value={formatCount(data.late)} tone={data.late > 0 ? "danger" : "default"} />
         <MetricCard label="Возвращалось на доработку" value={formatCount(data.revision_required)} />
       </div>
+      {comparison}
       {action ? <div>{action}</div> : null}
     </section>
   );

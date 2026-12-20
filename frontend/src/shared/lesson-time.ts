@@ -29,9 +29,22 @@ export function lessonEndUtc(startsAt: string, durationMinutes: number): string 
 
 export function formatLessonTime(startsAt: string, durationMinutes: number, timezone: string): string {
   const format = new Intl.DateTimeFormat("ru-RU", { timeZone: timezone, hour: "2-digit", minute: "2-digit" });
-  return `${format.format(new Date(startsAt))} — ${format.format(new Date(lessonEndUtc(startsAt, durationMinutes)))}`;
+  const endsAt = lessonEndUtc(startsAt, durationMinutes);
+  const start = Temporal.Instant.from(startsAt).toZonedDateTimeISO(timezone);
+  const end = Temporal.Instant.from(endsAt).toZonedDateTimeISO(timezone);
+  const from = format.format(new Date(startsAt));
+  const to = format.format(new Date(endsAt));
+  if (start.offset !== end.offset) {
+    return `${from} (UTC${start.offset}) — ${to} (UTC${end.offset})`;
+  }
+  return `${from} — ${to}`;
 }
 
-export function formatLessonDateTime(startsAt: string, timezone: string): string {
-  return new Intl.DateTimeFormat("ru-RU", { timeZone: timezone, day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }).format(new Date(startsAt));
+export function formatLessonDateTime(startsAt: string, timezone: string, dateOnly = false): string {
+  return new Intl.DateTimeFormat("ru-RU", {
+    timeZone: timezone,
+    day: "numeric",
+    month: "long",
+    ...(dateOnly ? {} : { hour: "2-digit", minute: "2-digit" }),
+  }).format(new Date(startsAt));
 }

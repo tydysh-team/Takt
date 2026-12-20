@@ -89,7 +89,8 @@ async def test_change_password_revokes_all_refresh_sessions_and_allows_new_login
     assert api_context.client.cookies.get("takt_refresh") is None
     assert api_context.client.cookies.get("takt_csrf") is None
     existing_access = await api_context.client.get("/api/v1/me", headers=auth(token))
-    assert existing_access.status_code == 200
+    assert existing_access.status_code == 401
+    assert existing_access.json()["error"]["code"] == "authentication_required"
 
     old_login = await api_context.client.post(
         "/api/v1/auth/login", json={"email": email, "password": OLD_PASSWORD}
