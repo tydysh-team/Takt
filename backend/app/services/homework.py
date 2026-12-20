@@ -12,7 +12,10 @@ from fastapi import UploadFile
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import Settings
 from app.core.security import utc_now
+from app.core.security_events import security_event
+from app.core.upload_limits import MAX_FILE_SIZE, MAX_FILES
 from app.models.enums import RelationStatus, RoleCode
 from app.models.homework import (
     Homework,
@@ -38,10 +41,10 @@ from app.schemas.homework import (
     PendingSubmissionDTO,
     PendingSubmissionPage,
 )
+from app.storage.antivirus import AntivirusUnavailable, scan_attachment
 from app.storage.s3 import S3Storage
 
 logger = logging.getLogger(__name__)
-MAX_FILE_SIZE = 10 * 1024 * 1024
 MIME_TYPES = {
     ".pdf": "application/pdf",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -209,10 +212,45 @@ def pending_dto(record: SubmissionRecord) -> PendingSubmissionDTO:
 
 
 class HomeworkService:
-    def __init__(self, session: AsyncSession, storage: S3Storage | None = None) -> None:
+    def __init__(
+        self, session: AsyncSession, storage: S3Storage | None = None, *,
+        settings: Settings | None = None,
+    ) -> None:
         self.session = session
         self.storage = storage
         self.repo = HomeworkRepository(session)
+        self.settings = settings
+
+    async def _authorize_upload(
+        self, owner_id: UUID, files: list[UploadFile], incoming: int,
+    ) -> None:
+        settings = self.settings
+        if not files or settings is None:
+            return
+        quota = settings.homework_storage_quota_bytes
+        if settings.app_env == "production" and (not settings.clamd_host or quota is None):
+            security_event("attachment_scan_failed", "storage", "failure", "configuration")
+            raise HomeworkFailure("attachment_scan_unavailable", "Проверка файлов недоступна.", 503)
+        if quota is not None:
+            # The uploader row serializes quota checks across all of their homework.
+            await self.session.scalar(select(User.id).where(User.id == owner_id).with_for_update())
+            if await self.repo.attachment_usage(owner_id) + incoming > quota:
+                raise HomeworkFailure("attachment_quota_exceeded", "Квота вложений исчерпана.", 409)
+        if not settings.clamd_host:
+            return
+        for upload in files:
+            try:
+                clean = await scan_attachment(upload, settings.clamd_host, settings.clamd_port)
+            except AntivirusUnavailable as exc:
+                security_event(
+                    "attachment_scan_failed", "storage", "failure", "scanner_unavailable"
+                )
+                raise HomeworkFailure(
+                    "attachment_scan_unavailable", "Проверка файлов недоступна.", 503
+                ) from exc
+            if not clean:
+                security_event("attachment_rejected", "storage", "denied", "scanner_verdict")
+                raise HomeworkFailure("attachment_rejected", "Файл не прошёл проверку.", 422)
 
     async def submit(
         self,
@@ -224,7 +262,7 @@ class HomeworkService:
     ) -> HomeworkSubmissionResult:
         if student.role != RoleCode.STUDENT:
             raise HomeworkFailure("forbidden", "Операция недоступна.", 403)
-        if len(files) > 5:
+        if len(files) > MAX_FILES:
             raise HomeworkFailure(
                 "too_many_attachments", "Можно приложить не более пяти файлов.", 422
             )
@@ -259,6 +297,7 @@ class HomeworkService:
                 return result
             if homework.status not in {HomeworkStatus.ASSIGNED, HomeworkStatus.NEEDS_REVISION}:
                 raise HomeworkFailure("submission_conflict", "Задание сейчас нельзя сдать.", 409)
+            await self._authorize_upload(student.id, files, sum(item[2] for item in metadata))
             previous_attempt = await self.repo.latest_submission(homework.id)
             submission = HomeworkSubmission(
                 id=uuid4(),
@@ -441,7 +480,7 @@ class HomeworkService:
     async def create(
         self, teacher: User, payload: HomeworkCreate, files: list[UploadFile], key: UUID
     ) -> HomeworkDTO:
-        if len(files) > 5:
+        if len(files) > MAX_FILES:
             raise HomeworkFailure(
                 "too_many_attachments", "Можно приложить не более пяти файлов.", 422
             )
@@ -490,6 +529,7 @@ class HomeworkService:
             )
             if relation is None:
                 raise HomeworkFailure("student_not_available", "Ученик недоступен.", 404)
+            await self._authorize_upload(teacher.id, files, sum(item[2] for item in metadata))
             homework = Homework(
                 id=uuid4(),
                 teacher_id=teacher.id,

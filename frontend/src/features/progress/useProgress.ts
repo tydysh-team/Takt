@@ -25,11 +25,12 @@ export function useMyProgress(period: ProgressPeriod) {
 export function useStudentProgress(
   studentId: string,
   period: ProgressPeriod,
+  timezone: string,
   enabled = true,
 ) {
   return useQuery({
-    queryKey: queryKeys.progress("TEACHER", studentId, period.date_from, period.date_to),
-    queryFn: () => api.studentProgress(studentId, period),
+    queryKey: [...queryKeys.progress("TEACHER", studentId, period.date_from, period.date_to), timezone],
+    queryFn: () => api.studentProgress(studentId, period, timezone),
     enabled: enabled && Boolean(studentId) && isValidPeriod(period),
   });
 }

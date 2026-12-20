@@ -3,6 +3,7 @@ import { Navigate, Outlet, useLocation } from "react-router-dom";
 
 import type { ApplicationRole } from "../api/types";
 import { LoadingState } from "../components/ui/Feedback";
+import { actionToken } from "../features/auth/action-link";
 import { useAuth } from "../features/auth/auth-context";
 import { canAccessRole } from "../features/auth/roles";
 import { ForbiddenPage } from "../pages/ForbiddenPage";
@@ -15,6 +16,10 @@ export function SessionGate({ publicOnly = false, children }: PropsWithChildren<
     return <main className="bootstrap-screen"><LoadingState label="Восстанавливаем сессию…" /></main>;
   }
   if (publicOnly && status === "authenticated") {
+    const from = (location.state as { from?: string } | null)?.from;
+    if (location.pathname === "/login" && from === "/verify-email" && actionToken(location.hash)) {
+      return <Navigate to={{ pathname: "/verify-email", hash: location.hash }} replace />;
+    }
     return <Navigate to={user?.role === "ADMIN" ? "/profile" : "/dashboard"} replace />;
   }
   if (!publicOnly && status === "unauthenticated") {

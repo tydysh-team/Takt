@@ -16,6 +16,13 @@ describe("lesson time in profile timezone", () => {
     expect(() => lessonStartUtc("2026-10-25", "02:30", "Europe/Warsaw")).toThrow();
   });
 
+  it.each([
+    ["2026-03-29T00:30:00Z", "01:30 (UTC+01:00) — 03:30 (UTC+02:00)"],
+    ["2026-10-25T00:30:00Z", "02:30 (UTC+02:00) — 02:30 (UTC+01:00)"],
+  ])("labels both offsets when a lesson crosses a DST transition at %s", (startsAt, expected) => {
+    expect(formatLessonTime(startsAt, 60, "Europe/Berlin")).toBe(expected);
+  });
+
   it("uses local week boundaries even on a DST transition", () => {
     const days = weekDays("2026-03-29T12:00:00Z", 0, "Europe/Warsaw");
     expect(days[0]?.toString()).toBe("2026-03-23");

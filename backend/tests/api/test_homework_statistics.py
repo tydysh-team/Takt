@@ -4,12 +4,11 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from conftest import session_token
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import get_settings
-from app.core.security import TokenService
 from app.main import app
 from app.models.enums import RelationStatus, RoleCode
 from app.models.homework import (
@@ -46,7 +45,7 @@ async def actor(context: ApiTestContext, role: RoleCode) -> tuple[User, str]:
         user.student_profile = StudentProfile()
     context.session.add(user)
     await context.session.commit()
-    token = TokenService(get_settings()).create_access_token(user_id=user.id, role=role).value
+    token = await session_token(context.session, user.id, role)
     return user, token
 
 

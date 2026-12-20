@@ -29,7 +29,8 @@ export function formatLessonInputEdit({ kind, previous, value, start = value.len
       field += 1;
       digits = 0;
     } else {
-      if (field < widths.length - 1 && digits >= widths[field]!) {
+      const width = widths[field];
+      if (width !== undefined && field < widths.length - 1 && digits >= width) {
         result += separator;
         field += 1;
         digits = 0;
@@ -72,12 +73,13 @@ export function useLessonInputFormat(kind: InputKind, value: string, onChange: (
   return {
     ref,
     onChange(event: ChangeEvent<HTMLInputElement>) {
-      const native = event.nativeEvent as InputEvent;
-      if (native.isComposing) {
+      const native = event.nativeEvent;
+      const input = native instanceof InputEvent ? native : null;
+      if (input?.isComposing) {
         onChange(event.currentTarget.value);
         return;
       }
-      apply(event.currentTarget, native.inputType ?? "");
+      apply(event.currentTarget, input?.inputType ?? "");
     },
     onCompositionEnd(event: CompositionEvent<HTMLInputElement>) {
       apply(event.currentTarget, "insertCompositionText");

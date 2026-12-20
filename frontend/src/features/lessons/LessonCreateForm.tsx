@@ -37,11 +37,18 @@ export function LessonCreateForm({ students, studentsState = "ready", onRetryStu
   const [repeatCount, setRepeatCount] = useState("2");
 
   const [submitted, setSubmitted] = useState(false);
-  const [timeError, setTimeError] = useState("");
 
   const isoDate = parseLessonDate(date);
-  const errors = lessonFormErrors({ studentId: group ? (studentIds.length >= 2 ? "group" : "") : studentId, title, date, start, timeError });
+  const errors = lessonFormErrors({ studentId: group ? (studentIds.length >= 2 ? "group" : "") : studentId, title, date, start });
   if (group && studentIds.length < 2) errors.student_id = "Выберите минимум двух разных учеников.";
+  let startsAt: string | null = null;
+  if (isoDate && !errors.start) {
+    try {
+      startsAt = lessonStartUtc(isoDate, start, timezone);
+    } catch {
+      errors.start = "Это время не существует или неоднозначно из-за перехода часов. Выберите другое время.";
+    }
+  }
   const seriesCount = Number(repeatCount);
   const recurrence = repeat ? { frequency: "weekly" as const, count: seriesCount } : undefined;
   const seriesErrorMessage = repeat ? seriesCountError(seriesCount) : null;
@@ -55,34 +62,29 @@ export function LessonCreateForm({ students, studentsState = "ready", onRetryStu
         ? "Нет доступных учеников"
         : "Выберите ученика";
   const requiredMissing = (group ? studentIds.length < 2 : !studentId) || !title.trim() || !date.trim() || !start.trim();
-  const draftSummary = repeat && isoDate && !seriesErrorMessage && start && !errors.start
+  const draftSummary = recurrence && startsAt && !seriesErrorMessage
     ? seriesSummary({
       ...(group ? { student_ids: studentIds } : { student_id: studentId }),
       title: title.trim(),
       description: description.trim() || null,
-      starts_at: lessonStartUtc(isoDate, start, timezone),
+      starts_at: startsAt,
       duration_minutes: Number(duration),
-      recurrence: recurrence ?? { frequency: "weekly", count: seriesCount },
+      recurrence,
     }, timezone)
     : "";
 
   function submit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
     setSubmitted(true);
-    if (invalid || !isoDate) return;
-    try {
-      const startsAt = lessonStartUtc(isoDate, start, timezone);
-      onCreate({
-        ...(group ? { student_ids: studentIds } : { student_id: studentId }),
-        title: title.trim(),
-        description: description.trim() || null,
-        starts_at: startsAt,
-        duration_minutes: Number(duration),
-        ...(recurrence ? { recurrence } : {}),
-      });
-    } catch {
-      setTimeError("Это время не существует или неоднозначно из-за перехода часов. Выберите другое время.");
-    }
+    if (invalid || !startsAt) return;
+    onCreate({
+      ...(group ? { student_ids: studentIds } : { student_id: studentId }),
+      title: title.trim(),
+      description: description.trim() || null,
+      starts_at: startsAt,
+      duration_minutes: Number(duration),
+      ...(recurrence ? { recurrence } : {}),
+    });
   }
 
   return <form className="lesson-create-form" onSubmit={submit} noValidate>
@@ -136,12 +138,12 @@ export function LessonCreateForm({ students, studentsState = "ready", onRetryStu
     <div className="lesson-create-form__datetime">
       <div className="form-field">
         <label htmlFor="lesson-date">Дата</label>
-        <LessonDateInput id="lesson-date" name="date" value={date} invalid={Boolean(serverTimeError) || (submitted && Boolean(errors.date))} errorId={serverTimeError ? "lesson-server-time-error" : submitted && errors.date ? "lesson-date-error" : undefined} onChange={(value) => { setDate(value); setTimeError(""); onTimeChange?.(); }} />
+        <LessonDateInput id="lesson-date" name="date" value={date} invalid={Boolean(serverTimeError) || (submitted && Boolean(errors.date))} errorId={serverTimeError ? "lesson-server-time-error" : submitted && errors.date ? "lesson-date-error" : undefined} onChange={(value) => { setDate(value); onTimeChange?.(); }} />
         {submitted && errors.date ? <span className="form-field__error" id="lesson-date-error" role="alert">{errors.date}</span> : null}
       </div>
       <div className="form-field">
         <label htmlFor="lesson-start">Время</label>
-        <LessonTimePicker value={start} onChange={(value) => { setStart(value); setTimeError(""); onTimeChange?.(); }} invalid={Boolean(serverTimeError) || (submitted && Boolean(errors.start))} errorId={serverTimeError ? "lesson-server-time-error" : submitted && errors.start ? "lesson-start-error" : undefined} />
+        <LessonTimePicker value={start} onChange={(value) => { setStart(value); onTimeChange?.(); }} invalid={Boolean(serverTimeError) || (submitted && Boolean(errors.start))} errorId={serverTimeError ? "lesson-server-time-error" : submitted && errors.start ? "lesson-start-error" : undefined} />
         {submitted && errors.start ? <span className="form-field__error" id="lesson-start-error" role="alert">{errors.start}</span> : null}
       </div>
     </div>

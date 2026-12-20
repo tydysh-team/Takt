@@ -105,6 +105,7 @@ export interface AccessTokenResponse {
 export interface CurrentUser {
   id: string;
   email: string;
+  email_verified_at?: string | null;
   role: RoleCode;
   first_name: string;
   last_name: string;
@@ -119,11 +120,6 @@ export interface RegisterPayload {
   middle_name?: string | null;
   role: ApplicationRole;
   timezone: string;
-}
-
-export interface RegisterResponse extends Omit<CurrentUser, "role"> {
-  role: ApplicationRole;
-  created_at: string;
 }
 
 export interface LoginPayload {
@@ -404,5 +400,25 @@ export interface ProgressResponse {
   attendance: LessonHistoryAggregatesDTO;
   homework: HomeworkStatisticsDTO;
   reviews: ReviewStatisticsDTO;
+  comparison?: ProgressComparison | null;
+}
+
+export interface ProgressMetricComparison {
+  current: number | null;
+  previous: number | null;
+  delta: number | null;
+  unit: "percentage_points" | "assignments" | "grade_points";
+  state: "no_current" | "no_baseline" | "unchanged" | "changed";
+}
+
+export interface ProgressComparison {
+  timezone: string;
+  state: "comparable" | "not_calendar_days";
+  current_period: ProgressPeriod;
+  previous_period: ProgressPeriod | null;
+  attendance_rate: ProgressMetricComparison;
+  submitted: ProgressMetricComparison;
+  completion_rate: ProgressMetricComparison;
+  average_grade: ProgressMetricComparison;
 }
 

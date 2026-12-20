@@ -70,7 +70,7 @@ async def authenticated_context(
     role: str = "TEACHER",
 ) -> tuple[str, str]:
     email, registration = await register_user(context, role=role)
-    assert registration.status_code == 201
+    assert registration.status_code == 204
     login_response = await login_user(context, email)
     assert login_response.status_code == 200
     return email, login_response.json()["access_token"]
@@ -85,17 +85,17 @@ def cookie_value(context: ApiTestContext, name: str) -> str:
 async def test_registration_teacher_succeeds(api_context: ApiTestContext) -> None:
     email, response = await register_user(api_context, role="TEACHER")
 
-    assert response.status_code == 201
-    assert response.json()["email"] == email
-    assert response.json()["role"] == "TEACHER"
-    assert "password_hash" not in response.json()
+    assert response.status_code == 204
+    assert response.content == b"" and "set-cookie" not in response.headers
+    user = await UserRepository(api_context.session).get_by_email(email)
+    assert user is not None and user.role == RoleCode.TEACHER
 
 
 async def test_registration_student_succeeds(api_context: ApiTestContext) -> None:
-    _, response = await register_user(api_context, role="STUDENT")
-
-    assert response.status_code == 201
-    assert response.json()["role"] == "STUDENT"
+    email, response = await register_user(api_context, role="STUDENT")
+    assert response.status_code == 204 and response.content == b""
+    user = await UserRepository(api_context.session).get_by_email(email)
+    assert user is not None and user.role == RoleCode.STUDENT
 
 
 async def test_admin_public_registration_is_rejected(api_context: ApiTestContext) -> None:
@@ -108,8 +108,8 @@ async def test_admin_public_registration_is_rejected(api_context: ApiTestContext
     ("password", "expected_status"),
     [
         pytest.param("1234567", 422, id="seven-characters"),
-        pytest.param("12345678", 201, id="eight-characters"),
-        pytest.param("a" * 128, 201, id="one-hundred-twenty-eight-characters"),
+        pytest.param("12345678", 204, id="eight-characters"),
+        pytest.param("a" * 128, 204, id="one-hundred-twenty-eight-characters"),
         pytest.param("a" * 129, 422, id="one-hundred-twenty-nine-characters"),
     ],
 )
@@ -150,13 +150,21 @@ async def test_registration_rejects_invalid_email(api_context: ApiTestContext) -
     assert response.json()["error"]["code"] == "validation_error"
 
 
-async def test_duplicate_normalized_email_is_rejected(api_context: ApiTestContext) -> None:
+async def test_duplicate_normalized_email_has_same_response_and_keeps_account(
+    api_context: ApiTestContext,
+) -> None:
     email = unique_email("duplicate")
     _, first_response = await register_user(api_context, email=email)
-    _, second_response = await register_user(api_context, email=f"  {email.upper()}  ")
+    _, second_response = await register_user(
+        api_context, email=f"  {email.upper()}  ", role="STUDENT"
+    )
 
-    assert first_response.status_code == 201
-    assert second_response.status_code == 409
+    assert first_response.status_code == 204
+    assert second_response.status_code == first_response.status_code
+    assert second_response.content == first_response.content == b""
+    assert second_response.headers["cache-control"] == first_response.headers["cache-control"]
+    assert "set-cookie" not in first_response.headers
+    assert "set-cookie" not in second_response.headers
     user_count = await api_context.session.scalar(
         select(func.count()).select_from(User).where(User.email == email)
     )
@@ -170,7 +178,7 @@ async def test_duplicate_normalized_email_is_rejected(api_context: ApiTestContex
 
 async def test_password_is_persisted_as_argon2id_hash(api_context: ApiTestContext) -> None:
     email, response = await register_user(api_context)
-    assert response.status_code == 201
+    assert response.status_code == 204
 
     user = await api_context.session.scalar(select(User).where(User.email == email))
     assert user is not None
@@ -344,6 +352,26 @@ async def test_logout_revokes_refresh_session(api_context: ApiTestContext) -> No
     assert refresh_session.revoked_at is not None
 
 
+async def test_logout_revokes_access_for_current_family_only(api_context: ApiTestContext) -> None:
+    email, _ = await register_user(api_context)
+    other_device = (await login_user(api_context, email)).json()["access_token"]
+    current = (await login_user(api_context, email)).json()["access_token"]
+    response = await api_context.client.post(
+        "/api/v1/auth/logout",
+        headers={"X-CSRF-Token": cookie_value(api_context, "takt_csrf")},
+    )
+    assert response.status_code == 204
+
+    async def current_user(access: str) -> int:
+        response = await api_context.client.get(
+            "/api/v1/me", headers={"Authorization": f"Bearer {access}"}
+        )
+        return response.status_code
+
+    assert await current_user(current) == 401
+    assert await current_user(other_device) == 200
+
+
 async def test_get_profile_succeeds(api_context: ApiTestContext) -> None:
     email, access_token = await authenticated_context(api_context)
     response = await api_context.client.get(
@@ -408,7 +436,7 @@ async def test_registration_without_timezone_uses_backend_default(
             "role": "STUDENT",
         },
     )
-    assert response.status_code == 201
+    assert response.status_code == 204
     user = await UserRepository(api_context.session).get_by_email(email)
     assert user is not None
     profile = await api_context.session.get(Profile, user.id)
@@ -428,7 +456,7 @@ async def test_registration_saves_valid_browser_timezone(api_context: ApiTestCon
             "timezone": "Europe/Warsaw",
         },
     )
-    assert response.status_code == 201
+    assert response.status_code == 204
     user = await UserRepository(api_context.session).get_by_email(email)
     assert user is not None
     profile = await api_context.session.get(Profile, user.id)
@@ -471,7 +499,7 @@ async def test_invalid_and_expired_access_tokens_are_rejected(
     user = await UserRepository(api_context.session).get_by_email(email)
     assert user is not None
     expired = TokenService(get_settings()).create_access_token(
-        user_id=user.id, role=user.role, now=utc_now() - timedelta(days=2)
+        user_id=user.id, role=user.role, family_id=uuid4(), now=utc_now() - timedelta(days=2)
     )
     response = await api_context.client.get(
         "/api/v1/me", headers={"Authorization": f"Bearer {expired.value}"}
@@ -501,8 +529,7 @@ async def test_registration_creates_role_identity_and_optional_middle_name(
     missing_type: type[TeacherProfile] | type[StudentProfile],
 ) -> None:
     email, response = await register_user(api_context, role=role, middle_name="  Byron  ")
-    assert response.status_code == 201
-    assert response.json()["middle_name"] == "Byron"
+    assert response.status_code == 204
     user = await UserRepository(api_context.session).get_by_email(email)
     assert user is not None
     assert user.role == RoleCode(role)
@@ -514,12 +541,13 @@ async def test_registration_creates_role_identity_and_optional_middle_name(
 
 
 async def test_middle_name_absent_or_blank_becomes_null(api_context: ApiTestContext) -> None:
-    _, absent = await register_user(api_context)
-    assert absent.status_code == 201
-    assert absent.json()["middle_name"] is None
-    _, blank = await register_user(api_context, middle_name="  ")
-    assert blank.status_code == 201
-    assert blank.json()["middle_name"] is None
+    for name in (None, "  "):
+        email, response = await register_user(api_context, middle_name=name)
+        assert response.status_code == 204
+        user = await UserRepository(api_context.session).get_by_email(email)
+        assert user is not None
+        profile = await api_context.session.get(Profile, user.id)
+        assert profile is not None and profile.middle_name is None
 
 
 @pytest.mark.parametrize("field", ["first_name", "last_name"])
@@ -564,9 +592,14 @@ async def test_disabled_account_cannot_use_access_or_refresh(api_context: ApiTes
     response = await api_context.client.get(
         "/api/v1/me", headers={"Authorization": f"Bearer {token}"}
     )
-    assert response.status_code == 403
+    assert response.status_code == 401
     assert (await login_user(api_context, email)).status_code == 401
     refresh = await api_context.client.post(
         "/api/v1/auth/refresh", headers={"X-CSRF-Token": csrf}
     )
     assert refresh.status_code == 401
+    user.is_active = True
+    await api_context.session.commit()
+    assert (await api_context.client.get(
+        "/api/v1/me", headers={"Authorization": f"Bearer {token}"}
+    )).status_code == 401

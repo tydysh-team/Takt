@@ -1,0 +1,21 @@
+{% extends "sqladmin/base.html" %}
+{% block body %}
+<div class="d-flex align-items-center justify-content-center vh-100">
+  <form class="col-lg-5 col-md-6 card" action="{{ url_for('admin:login') }}" method="post">
+    <div class="card-body">
+      <h2 class="card-title">Вход в {{ admin.title }}</h2>
+      {% if error %}<p role="alert">Не удалось войти. Проверьте данные и повторите попытку позже.</p>{% endif %}
+      <label class="form-label" for="admin-email">Электронная почта</label>
+      <input id="admin-email" name="username" type="email" class="form-control mb-3"
+             autocomplete="username" maxlength="320" required>
+      <label class="form-label" for="admin-password">Пароль</label>
+      <input id="admin-password" name="password" type="password" class="form-control mb-3"
+             autocomplete="current-password" maxlength="128" required>
+      <label class="form-label" for="admin-mfa">Код Authenticator или резервный код</label>
+      <input id="admin-mfa" name="code" class="form-control mb-3"
+             autocomplete="one-time-code" maxlength="32" required>
+      <button type="submit" class="btn btn-primary">Войти</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

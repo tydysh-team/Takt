@@ -19,7 +19,7 @@ from app.schemas.connections import StudentRefDTO, TeacherListItem
 from app.schemas.error import ErrorResponse
 from app.schemas.homework_statistics import HomeworkStatisticsRequest, HomeworkStatisticsResponse
 from app.schemas.lessons import LessonHistoryRequest, LessonHistoryResponse
-from app.schemas.progress import ProgressResponse
+from app.schemas.progress import TeacherProgressRequest, TeacherProgressResponse
 from app.services.connections import ConnectionService
 from app.services.homework_statistics import HomeworkStatisticsService
 from app.services.lessons import LessonService
@@ -104,7 +104,8 @@ async def get_student_homework_statistics(
 
 @router.get(
     "/me/students/{student_id}/progress",
-    response_model=ProgressResponse,
+    response_model=TeacherProgressResponse,
+    response_model_exclude_unset=True,
     summary="Get a student's progress summary",
     description=(
         "Teacher-only progress for an actively connected student. date_from is inclusive "
@@ -119,11 +120,13 @@ async def get_student_homework_statistics(
 )
 async def get_student_progress(
     student_id: UUID,
-    period: Annotated[LessonHistoryRequest, Query()],
+    period: Annotated[TeacherProgressRequest, Query()],
     teacher: Annotated[User, Depends(get_current_teacher)],
     service: Annotated[ProgressService, Depends(get_progress_service)],
-) -> ProgressResponse:
-    return await service.for_teacher(teacher, student_id, period, now=utc_now())
+) -> TeacherProgressResponse:
+    return await service.for_teacher(
+        teacher, student_id, period, now=utc_now(), comparison_timezone=period.comparison_timezone
+    )
 
 
 @router.get(

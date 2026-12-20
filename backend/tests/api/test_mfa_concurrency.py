@@ -8,9 +8,9 @@ from uuid import uuid4
 import httpx
 import pyotp
 import pytest
+from conftest import require_test_database_url
 from cryptography.fernet import Fernet
 from sqlalchemy import delete, select
-from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import get_settings
@@ -27,10 +27,7 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.postgresql]
 
 async def test_concurrent_verification_can_consume_backup_code_only_once() -> None:
     settings = get_settings()
-    assert make_url(settings.database_url).database == "takt_test"
-    database_url = settings.test_database_url
-    assert database_url is not None
-    assert make_url(database_url).database == "takt_test"
+    database_url = require_test_database_url()
     assert settings.totp_encryption_key is not None
     assert settings.mfa_backup_hmac_key is not None
 

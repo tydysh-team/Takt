@@ -20,7 +20,6 @@ import { SecurityHub } from "../features/auth/SecurityHub";
 import { profileSchema, type ProfileFormValues } from "../features/profile/profile-schema";
 import { formatFullName, roleLabel } from "../shared/format";
 import { timezoneOptions } from "../shared/timezones";
-type ProfileTab = "main" | "security" | "notifications";
 
 function ProfileForm({ profile }: { profile: Profile }) {
   const timezoneChoices = useMemo(() => timezoneOptions(profile.timezone), [profile.timezone]);
@@ -133,10 +132,9 @@ function ProfileForm({ profile }: { profile: Profile }) {
 }
 
 export function ProfilePage() {
-  const [tab, setTab] = useState<ProfileTab>("main");
   const location = useLocation();
   const navigate = useNavigate();
-  const activeTab = location.pathname.startsWith("/profile/security") ? "security" : tab;
+  const activeTab = location.pathname.startsWith("/profile/security") ? "security" : "main";
   const profile = useQuery({ queryKey: queryKeys.profile, queryFn: api.profile });
   const students = useQuery({ queryKey: queryKeys.students, queryFn: api.students, enabled: profile.data?.role === "TEACHER" });
   const invitations = useQuery({ queryKey: queryKeys.invitations, queryFn: api.invitations, enabled: profile.data?.role === "TEACHER" });
@@ -157,31 +155,24 @@ export function ProfilePage() {
         <div><strong>{formatFullName(data)}</strong><span>{roleLabel(data.role)}</span></div>
       </div>
       <div className="tabs" role="tablist" aria-label="Настройки профиля">
-        {(["main", "security", "notifications"] as const).map((value) => (
+        {(["main", "security"] as const).map((value) => (
           <button key={value} role="tab" aria-selected={activeTab === value} className={activeTab === value ? "tab--active" : ""} onClick={() => {
             if (value === "security") void navigate("/profile/security");
             else {
-              setTab(value);
               if (location.pathname !== "/profile") void navigate("/profile");
             }
           }}>
-            {value === "main" ? "Основное" : value === "security" ? "Безопасность" : "Уведомления"}
+            {value === "main" ? "Основное" : "Безопасность"}
           </button>
         ))}
       </div>
       {activeTab === "main" ? (
         <Card className="profile-card"><ProfileForm profile={data} /></Card>
-      ) : activeTab === "security" ? (
+      ) : (
         <Card className="profile-card profile-card--security">
           {location.pathname !== "/profile/security" ? <Link className="security-back" to="/profile/security">← Назад к безопасности</Link> : null}
           {location.pathname === "/profile/security/password" ? <ChangePasswordForm />
             : location.pathname === "/profile/security/2fa" ? <MfaSettings /> : <SecurityHub />}
-        </Card>
-      ) : (
-        <Card className="placeholder-panel">
-          <span className="badge">Скоро</span>
-          <h2>Настройки уведомлений</h2>
-          <p>Управление каналами и частотой уведомлений появится позже.</p>
         </Card>
       )}
         </section>

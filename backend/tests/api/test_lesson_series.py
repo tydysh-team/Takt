@@ -5,11 +5,11 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
+from conftest import session_token
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import get_settings
-from app.core.security import TokenService, utc_now
+from app.core.security import utc_now
 from app.models.enums import RoleCode
 from app.models.lesson import Lesson, LessonParticipant
 from app.models.profile import Profile
@@ -52,11 +52,7 @@ async def actor(
         user.student_profile = StudentProfile()
     context.session.add(user)
     await context.session.commit()
-    token = (
-        TokenService(get_settings())
-        .create_access_token(user_id=user.id, role=role)
-        .value
-    )
+    token = await session_token(context.session, user.id, role)
     return user, token
 
 

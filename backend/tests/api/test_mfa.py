@@ -101,6 +101,9 @@ async def test_enable_and_login_requires_second_factor(
     )
     assert confirmed.status_code == 200, confirmed.text
     codes = confirmed.json()["backup_codes"]
+    assert (await api_context.client.get(
+        "/api/v1/me", headers={"Authorization": f"Bearer {token}"}
+    )).status_code == 401
     assert len(codes) == len(set(codes)) == 10
     await api_context.session.refresh(state)
     assert state.pending_secret is None and state.enabled_at is not None
@@ -191,6 +194,10 @@ async def test_backup_codes_are_one_use_and_regeneration_replaces_them(
         json={"current_password": PASSWORD, "code": codes[1]},
     )
     assert generated.status_code == 200, generated.text
+    assert api_context.client.cookies.get("takt_refresh") is None
+    assert (await api_context.client.get(
+        "/api/v1/me", headers={"Authorization": f"Bearer {fresh_token}"}
+    )).status_code == 401
     replacements = generated.json()["backup_codes"]
     assert len(replacements) == 10
     login_again = await api_context.client.post(
@@ -239,6 +246,9 @@ async def test_disable_requires_password_code_and_csrf(api_context: ApiTestConte
         json={"current_password": PASSWORD, "code": codes[1]},
     )
     assert disabled.status_code == 204
+    assert (await api_context.client.get(
+        "/api/v1/me", headers={"Authorization": f"Bearer {fresh_token}"}
+    )).status_code == 401
     assert await api_context.session.get(UserTotp, user.id) is None
     assert not (
         await api_context.session.scalars(
