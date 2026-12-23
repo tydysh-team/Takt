@@ -1,0 +1,50 @@
+# Public single-host release overlay. Each server key is mounted only into its owner.
+x-internal-trust: &internal-trust
+  type: bind
+  source: ${INTERNAL_CA_FILE:?Configure the internal service CA}
+  target: /internal-ca.crt
+  read_only: true
+
+services:
+  postgres:
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        install -o postgres -g postgres -m 0600 /server-tls/server.key /tmp/takt-postgres.key
+        exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/server-tls/server.crt -c ssl_key_file=/tmp/takt-postgres.key -c hba_file=/takt-release-pg_hba.conf
+    volumes:
+      - type: bind
+        source: ${POSTGRES_TLS_DIRECTORY:?Configure the PostgreSQL server certificate}
+        target: /server-tls
+        read_only: true
+      - ./deploy/release-pg_hba.conf:/takt-release-pg_hba.conf:ro
+  postgres_roles:
+    environment:
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /internal-ca.crt
+    volumes:
+      - *internal-trust
+  migrate:
+    environment:
+      DATABASE_TLS_CA_FILE: /internal-ca.crt
+    volumes:
+      - *internal-trust
+  backend:
+    environment:
+      DATABASE_TLS_CA_FILE: /internal-ca.crt
+      S3_ENDPOINT_URL: https://rustfs:9000
+      S3_CA_BUNDLE: /internal-ca.crt
+    volumes:
+      - *internal-trust
+  rustfs:
+    environment:
+      RUSTFS_TLS_PATH: /server-tls
+    volumes:
+      - *internal-trust
+      - type: bind
+        source: ${RUSTFS_TLS_DIRECTORY:?Configure the RustFS server certificate}
+        target: /server-tls
+        read_only: true
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--cacert", "/internal-ca.crt", "https://rustfs:9000/health"]
